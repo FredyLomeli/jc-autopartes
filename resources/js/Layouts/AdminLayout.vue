@@ -60,6 +60,11 @@ const settingSubItems = [
         matchPrefix: '/admin/banners',
     },
     {
+        name: 'Logotipos de Marcas',
+        routeName: 'admin.brand-logos.index',
+        matchPrefix: '/admin/marcas',
+    },
+    {
         name: 'Preguntas Frecuentes',
         routeName: 'admin.faqs.index',
         matchPrefix: '/admin/faqs',

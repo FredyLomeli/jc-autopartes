@@ -256,8 +256,30 @@
                 ¡Estas son las marcas con las que trabajamos!
             </h2>
 
-            <!-- Malla con Emblemas Vectoriales de Marcas Reales -->
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 max-w-5xl mx-auto">
+            <!-- Malla de Logotipos de Marcas (Administrables o Respaldo Vectorial) -->
+            @if(isset($brandLogos) && $brandLogos->isNotEmpty())
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 max-w-5xl mx-auto">
+                    @foreach($brandLogos as $brandLogo)
+                        <a
+                            href="{{ route('catalog.index', ['brand' => $brandLogo->catalogFilterBrand()]) }}"
+                            class="bg-white/5 hover:bg-white/12 border border-white/10 hover:border-primary/60 rounded-2xl p-4 flex flex-col items-center justify-center gap-3 transition-all duration-300 group shadow-lg"
+                        >
+                            <div class="w-full h-16 bg-white/95 rounded-xl p-2.5 flex items-center justify-center shadow-xs group-hover:scale-[1.03] transition-transform">
+                                <img
+                                    src="{{ $brandLogo->logo_url }}"
+                                    alt="{{ $brandLogo->name }}"
+                                    class="max-h-11 max-w-full w-auto object-contain"
+                                    loading="lazy"
+                                />
+                            </div>
+                            <span class="text-xs font-black uppercase tracking-wider text-gray-200 group-hover:text-primary transition">
+                                {{ $brandLogo->name }}
+                            </span>
+                        </a>
+                    @endforeach
+                </div>
+            @else
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 max-w-5xl mx-auto">
                 <!-- 1. BMW -->
                 <a href="{{ route('catalog.index', ['brand' => 'BMW']) }}" class="bg-white/5 hover:bg-white/12 border border-white/10 hover:border-primary/60 rounded-2xl p-5 flex flex-col items-center justify-center gap-3 transition-all duration-300 group shadow-lg">
                     <div class="w-14 h-14 flex items-center justify-center">
@@ -399,7 +421,8 @@
                     </div>
                     <span class="text-xs font-black uppercase tracking-wider text-gray-200 group-hover:text-primary transition">Peugeot</span>
                 </a>
-            </div>
+                </div>
+            @endif
 
             <div class="mt-10">
                 <a

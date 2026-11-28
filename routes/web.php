@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\BannerController;
+use App\Http\Controllers\Admin\BrandLogoController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\FaqController;
 use App\Http\Controllers\Admin\MercadoLibreAuthController;
@@ -83,6 +84,13 @@ Route::prefix('admin')
         Route::put('/banners/{banner}', [BannerController::class, 'update'])->name('banners.update');
         Route::post('/banners/{banner}/reordenar', [BannerController::class, 'reorder'])->name('banners.reorder');
         Route::delete('/banners/{banner}', [BannerController::class, 'destroy'])->name('banners.destroy');
+
+        // Logotipos de Marcas (/admin/marcas)
+        Route::get('/marcas', [BrandLogoController::class, 'index'])->name('brand-logos.index');
+        Route::post('/marcas', [BrandLogoController::class, 'store'])->name('brand-logos.store');
+        Route::put('/marcas/{brandLogo}', [BrandLogoController::class, 'update'])->name('brand-logos.update');
+        Route::post('/marcas/{brandLogo}/reordenar', [BrandLogoController::class, 'reorder'])->name('brand-logos.reorder');
+        Route::delete('/marcas/{brandLogo}', [BrandLogoController::class, 'destroy'])->name('brand-logos.destroy');
 
         // Preguntas Frecuentes (/admin/faqs)
         Route::get('/faqs', [FaqController::class, 'index'])->name('faqs.index');
