@@ -135,6 +135,7 @@ class CheckoutController extends Controller
                 'billing_tax_regime',
                 'billing_cfdi_use',
                 'billing_postal_code',
+                'payment_gateway',
             ]);
 
         try {
@@ -160,6 +161,17 @@ class CheckoutController extends Controller
                 $customerData,
                 $cart
             );
+
+            // 1b. Pago en efectivo contra entrega en tienda: apartar stock sin pasarela en línea
+            if ($order->isCashOnPickup()) {
+                $this->orderService->reserveCashOnPickupOrder($order);
+                $this->cartService->clear();
+                session()->put('checkout.last_order_number', $order->order_number);
+
+                return redirect()->route('checkout.success', [
+                    'external_reference' => $order->order_number,
+                ]);
+            }
 
             // 2. Generar la preferencia de Checkout Pro en Mercado Pago
             $preference = $this->paymentGateway->createCheckoutPreference(

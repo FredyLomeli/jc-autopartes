@@ -102,6 +102,11 @@ class OrderService
         ) {
             $orderNumber = $this->generateOrderNumber();
 
+            $requestedGateway = (string) ($customerData['payment_gateway'] ?? Order::GATEWAY_MERCADOPAGO);
+            $paymentGateway = ($requestedGateway === Order::GATEWAY_CASH_ON_PICKUP && $deliveryMethod === Order::DELIVERY_PICKUP)
+                ? Order::GATEWAY_CASH_ON_PICKUP
+                : Order::GATEWAY_MERCADOPAGO;
+
             /** @var Order $order */
             $order = Order::query()->create([
                 'order_number' => $orderNumber,
@@ -130,7 +135,7 @@ class OrderService
                 'currency' => 'MXN',
                 'payment_status' => Order::PAYMENT_PENDING,
                 'order_status' => Order::STATUS_PENDING,
-                'payment_gateway' => 'mercadopago',
+                'payment_gateway' => $paymentGateway,
                 'metadata' => array_filter([
                     'ip_address' => request()->ip(),
                     'user_agent' => request()->userAgent(),
@@ -223,6 +228,103 @@ class OrderService
     }
 
     /**
+     * Aparta el inventario de una orden contra entrega en tienda y notifica a comprador y almacén.
+     * Mantiene payment_status como pendiente de cobro en mostrador e impide duplicar descuentos.
+     */
+    public function reserveCashOnPickupOrder(Order|int $order): Order
+    {
+        $orderId = $order instanceof Order ? $order->id : (int) $order;
+
+        return DB::transaction(function () use ($orderId) {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->lockForUpdate()->with('items')->findOrFail($orderId);
+
+            if (! $lockedOrder->isCashOnPickup() || ! $lockedOrder->isPickup()) {
+                throw new \InvalidArgumentException('Solo los pedidos con recolección en tienda pueden apartarse para pago en efectivo.');
+            }
+
+            if ($lockedOrder->isPaid() || ! empty($lockedOrder->metadata['stock_reserved'])) {
+                return $lockedOrder;
+            }
+
+            foreach ($lockedOrder->items as $item) {
+                if ($item->product_id) {
+                    $this->stockService->decrementStock($item->product_id, $item->quantity);
+                }
+            }
+
+            $metadata = $lockedOrder->metadata ?? [];
+            $metadata['stock_reserved'] = true;
+            $metadata['stock_reserved_at'] = now()->toIso8601String();
+
+            $lockedOrder->payment_status = Order::PAYMENT_PENDING;
+            $lockedOrder->order_status = Order::STATUS_PREPARING;
+            $lockedOrder->metadata = $metadata;
+            $lockedOrder->save();
+
+            $couponCode = $lockedOrder->couponCode();
+            if ($couponCode !== null) {
+                Coupon::query()->where('code', $couponCode)->increment('used_count');
+            }
+
+            $this->sendOrderConfirmedEmails($lockedOrder);
+
+            return $lockedOrder;
+        });
+    }
+
+    /**
+     * Confirma en mostrador que un pedido contra entrega fue cobrado en efectivo sin volver a descontar stock.
+     */
+    public function markCashPickupAsPaid(Order|int $order): Order
+    {
+        $orderId = $order instanceof Order ? $order->id : (int) $order;
+
+        return DB::transaction(function () use ($orderId) {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->lockForUpdate()->with('items')->findOrFail($orderId);
+
+            if ($lockedOrder->isPaid()) {
+                return $lockedOrder;
+            }
+
+            if (! $lockedOrder->isCashOnPickup()) {
+                throw new \InvalidArgumentException('Esta acción aplica únicamente para pedidos de pago en efectivo en tienda.');
+            }
+
+            if ($lockedOrder->isCancelled()) {
+                throw new \InvalidArgumentException('No se puede confirmar el cobro de un pedido cancelado.');
+            }
+
+            $metadata = $lockedOrder->metadata ?? [];
+
+            if (empty($metadata['stock_reserved'])) {
+                foreach ($lockedOrder->items as $item) {
+                    if ($item->product_id) {
+                        $this->stockService->decrementStock($item->product_id, $item->quantity);
+                    }
+                }
+
+                $couponCode = $lockedOrder->couponCode();
+                if ($couponCode !== null) {
+                    Coupon::query()->where('code', $couponCode)->increment('used_count');
+                }
+
+                $metadata['stock_reserved'] = true;
+            }
+
+            $metadata['cash_confirmed_at'] = now()->toIso8601String();
+
+            $lockedOrder->payment_status = Order::PAYMENT_PAID;
+            $lockedOrder->paid_at = now();
+            $lockedOrder->metadata = $metadata;
+            $lockedOrder->save();
+
+            return $lockedOrder;
+        });
+    }
+
+    /**
      * Envía las notificaciones transaccionales por correo sin interrumpir la operación si el servidor de correo falla.
      */
     public function sendOrderConfirmedEmails(Order $order): void
@@ -269,24 +371,27 @@ class OrderService
                 return $lockedOrder;
             }
 
-            // Si ya estaba pagada, restituir el stock que se había descontado
-            if ($lockedOrder->isPaid()) {
+            // Si ya estaba pagada o tenía stock apartado (contra entrega), restituir existencias
+            $metadata = $lockedOrder->metadata ?? [];
+            if ($lockedOrder->hasReservedStock()) {
                 foreach ($lockedOrder->items as $item) {
                     if ($item->product_id) {
                         $this->stockService->incrementStock($item->product_id, $item->quantity);
                     }
                 }
+
+                $metadata['stock_reserved'] = false;
+                $metadata['stock_restored_at'] = now()->toIso8601String();
             }
 
             $lockedOrder->order_status = Order::STATUS_CANCELLED;
             $lockedOrder->cancelled_at = now();
 
             if ($reason !== '') {
-                $metadata = $lockedOrder->metadata ?? [];
                 $metadata['cancellation_reason'] = $reason;
-                $lockedOrder->metadata = $metadata;
             }
 
+            $lockedOrder->metadata = $metadata;
             $lockedOrder->save();
 
             return $lockedOrder;

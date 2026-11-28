@@ -72,6 +72,8 @@ const getOrderStatusBadgeClass = (status) => {
     switch (status) {
         case 'preparing':
             return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'ready_for_pickup':
+            return 'bg-teal-100 text-teal-800 border-teal-200';
         case 'shipped':
             return 'bg-indigo-100 text-indigo-800 border-indigo-200';
         case 'delivered':
@@ -175,6 +177,7 @@ const getOrderStatusBadgeClass = (status) => {
                         <option value="all">Todos los estados</option>
                         <option value="pending">Pendiente</option>
                         <option value="preparing">En preparación</option>
+                        <option value="ready_for_pickup">Listo para recoger</option>
                         <option value="shipped">Enviado con guía</option>
                         <option value="delivered">Entregado</option>
                         <option value="cancelled">Cancelado</option>
@@ -314,6 +317,12 @@ const getOrderStatusBadgeClass = (status) => {
                                 >
                                     {{ order.payment_status_label }}
                                 </span>
+                                <span
+                                    v-if="order.is_cash_on_pickup"
+                                    class="block mt-1 text-[10px] font-bold text-emerald-700"
+                                >
+                                    Efectivo en tienda
+                                </span>
                             </td>
 
                             <!-- Estado Logístico -->
@@ -323,6 +332,12 @@ const getOrderStatusBadgeClass = (status) => {
                                     :class="getOrderStatusBadgeClass(order.order_status)"
                                 >
                                     {{ order.order_status_label }}
+                                </span>
+                                <span
+                                    v-if="order.tracking_number"
+                                    class="block mt-1 text-[10px] font-mono text-gray-500"
+                                >
+                                    Guía: {{ order.tracking_number }}
                                 </span>
                             </td>
 

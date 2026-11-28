@@ -40,15 +40,25 @@
             <tr>
                 <td class="content">
                     <div style="text-align: center; margin-bottom: 24px;">
-                        <span class="badge-success">✓ Pago Acreditado en Mercado Pago</span>
-                        <h2 style="font-size: 20px; font-weight: 800; color: #111827; margin: 12px 0 4px 0;">
-                            ¡Gracias por tu compra, {{ $order->customer_name }}!
-                        </h2>
-                        <p style="font-size: 13px; color: #4b5563; margin: 0;">
-                            Hemos recibido tu pago con éxito. Tu pedido ya está en fila de empaque en nuestro almacén.
-                        </p>
+                        @if($order->isCashOnPickup() && ! $order->isPaid())
+                            <span class="badge-success" style="background-color: #fef3c7; color: #92400e;">✓ Pedido Apartado — Pago en Efectivo en Tienda</span>
+                            <h2 style="font-size: 20px; font-weight: 800; color: #111827; margin: 12px 0 4px 0;">
+                                ¡Apartamos tu refacción, {{ $order->customer_name }}!
+                            </h2>
+                            <p style="font-size: 13px; color: #4b5563; margin: 0;">
+                                Tus piezas quedaron reservadas en mostrador. Deberás cubrir <strong>${{ number_format($order->total, 2) }} MXN</strong> en efectivo al momento de recogerlas en Tepatitlán.
+                            </p>
+                        @else
+                            <span class="badge-success">✓ Pago Acreditado en Mercado Pago</span>
+                            <h2 style="font-size: 20px; font-weight: 800; color: #111827; margin: 12px 0 4px 0;">
+                                ¡Gracias por tu compra, {{ $order->customer_name }}!
+                            </h2>
+                            <p style="font-size: 13px; color: #4b5563; margin: 0;">
+                                Hemos recibido tu pago con éxito. Tu pedido ya está en fila de empaque en nuestro almacén.
+                            </p>
+                        @endif
                         <div class="order-number">{{ $order->order_number }}</div>
-                        <span style="font-size: 11px; color: #6b7280;">Fecha de compra: {{ $order->paid_at ? $order->paid_at->format('d/m/Y H:i') : now()->format('d/m/Y H:i') }} hrs</span>
+                        <span style="font-size: 11px; color: #6b7280;">Fecha de registro: {{ ($order->paid_at ?? $order->created_at ?? now())->format('d/m/Y H:i') }} hrs</span>
                     </div>
 
                     <!-- Datos de Entrega -->

@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Services\AdminOrderService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -47,22 +48,27 @@ class OrderController extends Controller
     public function updateStatus(Request $request, Order $order): RedirectResponse
     {
         $validated = $request->validate([
-            'order_status' => ['required', 'string', 'in:' . implode(',', [
-                Order::STATUS_PENDING,
-                Order::STATUS_PREPARING,
-                Order::STATUS_SHIPPED,
-                Order::STATUS_DELIVERED,
-                Order::STATUS_CANCELLED,
-            ])],
+            'order_status' => ['required', 'string', Rule::in($order->allowedOrderStatuses())],
             'notes' => ['nullable', 'string', 'max:500'],
+            'tracking_carrier' => ['nullable', 'string', 'max:80'],
+            'tracking_number' => ['nullable', 'string', 'max:120'],
         ]);
 
         $this->adminOrderService->updateOrderStatus(
             $order,
             $validated['order_status'],
-            $validated['notes'] ?? null
+            $validated['notes'] ?? null,
+            $validated['tracking_carrier'] ?? null,
+            $validated['tracking_number'] ?? null,
         );
 
         return redirect()->back()->with('success', 'El estado del pedido fue actualizado correctamente.');
+    }
+
+    public function confirmCashPayment(Order $order): RedirectResponse
+    {
+        $this->adminOrderService->confirmCashPickupPayment($order);
+
+        return redirect()->back()->with('success', 'Cobro en efectivo confirmado correctamente. El pedido quedó acreditado como pagado.');
     }
 }

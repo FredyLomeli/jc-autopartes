@@ -17,12 +17,16 @@ class Order extends Model
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_PREPARING = 'preparing';
+    public const STATUS_READY_FOR_PICKUP = 'ready_for_pickup';
     public const STATUS_SHIPPED = 'shipped';
     public const STATUS_DELIVERED = 'delivered';
     public const STATUS_CANCELLED = 'cancelled';
 
     public const DELIVERY_SHIPPING = 'shipping';
     public const DELIVERY_PICKUP = 'pickup';
+
+    public const GATEWAY_MERCADOPAGO = 'mercadopago';
+    public const GATEWAY_CASH_ON_PICKUP = 'cash_on_pickup';
 
     /** @var array<string, string> */
     public const TAX_REGIMES = [
@@ -128,8 +132,30 @@ class Order extends Model
         return $this->delivery_method === self::DELIVERY_PICKUP;
     }
 
+    public function isCashOnPickup(): bool
+    {
+        return $this->payment_gateway === self::GATEWAY_CASH_ON_PICKUP;
+    }
+
+    public function hasReservedStock(): bool
+    {
+        return $this->isPaid() || ! empty($this->metadata['stock_reserved']);
+    }
+
+    public function paymentGatewayLabel(): string
+    {
+        return match ($this->payment_gateway) {
+            self::GATEWAY_CASH_ON_PICKUP => 'Efectivo en Tienda (Contra Entrega)',
+            default => 'Mercado Pago Checkout Pro',
+        };
+    }
+
     public function paymentStatusLabel(): string
     {
+        if ($this->payment_status === self::PAYMENT_PENDING && $this->isCashOnPickup()) {
+            return 'Pendiente de Cobro en Tienda';
+        }
+
         return match ($this->payment_status) {
             self::PAYMENT_PAID => 'Pagado',
             self::PAYMENT_FAILED => 'Pago Fallido / Rechazado',
@@ -138,15 +164,98 @@ class Order extends Model
         };
     }
 
-    public function orderStatusLabel(): string
+    /**
+     * @return array<int, string>
+     */
+    public static function allOrderStatuses(): array
     {
-        return match ($this->order_status) {
+        return [
+            self::STATUS_PENDING,
+            self::STATUS_PREPARING,
+            self::STATUS_READY_FOR_PICKUP,
+            self::STATUS_SHIPPED,
+            self::STATUS_DELIVERED,
+            self::STATUS_CANCELLED,
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function validStatusesForDelivery(?string $deliveryMethod): array
+    {
+        if ($deliveryMethod === self::DELIVERY_PICKUP) {
+            return [
+                self::STATUS_PENDING,
+                self::STATUS_PREPARING,
+                self::STATUS_READY_FOR_PICKUP,
+                self::STATUS_DELIVERED,
+                self::STATUS_CANCELLED,
+            ];
+        }
+
+        return [
+            self::STATUS_PENDING,
+            self::STATUS_PREPARING,
+            self::STATUS_SHIPPED,
+            self::STATUS_DELIVERED,
+            self::STATUS_CANCELLED,
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function allowedOrderStatuses(): array
+    {
+        return self::validStatusesForDelivery($this->delivery_method);
+    }
+
+    public static function statusLabel(?string $status, ?string $deliveryMethod = null): string
+    {
+        return match ($status) {
             self::STATUS_PREPARING => 'En Preparación / Almacén',
-            self::STATUS_SHIPPED => 'Enviado con Guía',
-            self::STATUS_DELIVERED => 'Entregado al Cliente',
+            self::STATUS_READY_FOR_PICKUP => 'Listo para Recoger en Mostrador',
+            self::STATUS_SHIPPED => 'Enviado a Paquetería (con Guía)',
+            self::STATUS_DELIVERED => $deliveryMethod === self::DELIVERY_PICKUP
+                ? 'Entregado en Mostrador'
+                : 'Entregado al Cliente',
             self::STATUS_CANCELLED => 'Cancelado',
             default => 'Pendiente',
         };
+    }
+
+    public function orderStatusLabel(): string
+    {
+        return self::statusLabel($this->order_status, $this->delivery_method);
+    }
+
+    public function trackingCarrier(): ?string
+    {
+        $carrier = $this->metadata['tracking_carrier'] ?? null;
+
+        return is_string($carrier) && $carrier !== '' ? $carrier : null;
+    }
+
+    public function trackingNumber(): ?string
+    {
+        $number = $this->metadata['tracking_number'] ?? null;
+
+        return is_string($number) && $number !== '' ? $number : null;
+    }
+
+    public function adminNotes(): ?string
+    {
+        $notes = $this->metadata['admin_notes'] ?? null;
+
+        return is_string($notes) && $notes !== '' ? $notes : null;
+    }
+
+    public function cancellationReason(): ?string
+    {
+        $reason = $this->metadata['cancellation_reason'] ?? null;
+
+        return is_string($reason) && $reason !== '' ? $reason : null;
     }
 
     public function discountAmount(): float

@@ -24,20 +24,32 @@
         <table role="presentation" class="main-card" align="center" cellpadding="0" cellspacing="0">
             <tr>
                 <td class="header">
-                    <h1>🚨 Nueva Venta Acreditada en Tienda Web</h1>
+                    @if($order->isCashOnPickup() && ! $order->isPaid())
+                        <h1>🏪 Nuevo Pedido Apartado (Pago en Efectivo en Tienda)</h1>
+                    @else
+                        <h1>🚨 Nueva Venta Acreditada en Tienda Web</h1>
+                    @endif
                 </td>
             </tr>
             <tr>
                 <td class="content">
                     <div class="alert-box">
                         <strong style="display: block; font-size: 14px; margin-bottom: 4px;">Acción requerida en almacén:</strong>
-                        Preparar y apartar refacción para {{ $order->isShipping() ? 'empaque y envío por paquetería' : 'entrega en mostrador (Tepatitlán)' }}.
+                        @if($order->isCashOnPickup() && ! $order->isPaid())
+                            Apartar refacción en mostrador (Tepatitlán) y cobrar <strong>${{ number_format($order->total, 2) }} MXN</strong> en efectivo al entregar.
+                        @else
+                            Preparar y apartar refacción para {{ $order->isShipping() ? 'empaque y envío por paquetería' : 'entrega en mostrador (Tepatitlán)' }}.
+                        @endif
                     </div>
 
                     <table style="width: 100%; font-size: 13px;" cellpadding="0" cellspacing="0">
                         <tr>
                             <td><strong>Folio de Pedido:</strong></td>
                             <td style="text-align: right; font-family: monospace; font-size: 16px; font-weight: 800; color: #D9381E;">{{ $order->order_number }}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Forma de Pago:</strong></td>
+                            <td style="text-align: right; font-weight: 700; color: #111827;">{{ $order->paymentGatewayLabel() }} ({{ $order->paymentStatusLabel() }})</td>
                         </tr>
                         @if($order->discountAmount() > 0)
                             <tr>
@@ -46,7 +58,7 @@
                             </tr>
                         @endif
                         <tr>
-                            <td><strong>Total Cobrado:</strong></td>
+                            <td><strong>{{ ($order->isCashOnPickup() && ! $order->isPaid()) ? 'Por Cobrar en Mostrador:' : 'Total Cobrado:' }}</strong></td>
                             <td style="text-align: right; font-weight: 800; font-size: 15px; color: #111827;">${{ number_format($order->total, 2) }} MXN</td>
                         </tr>
                         @if($order->mercadopago_payment_id)

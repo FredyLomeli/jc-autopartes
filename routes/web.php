@@ -102,6 +102,7 @@ Route::prefix('admin')
         Route::get('/pedidos', [OrderController::class, 'index'])->name('orders.index');
         Route::get('/pedidos/{order}', [OrderController::class, 'show'])->name('orders.show');
         Route::patch('/pedidos/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.update-status');
+        Route::post('/pedidos/{order}/confirmar-efectivo', [OrderController::class, 'confirmCashPayment'])->name('orders.confirm-cash-payment');
         Route::get('/clientes', [PlaceholderModuleController::class, 'customers'])->name('customers.index');
         Route::get('/ajustes', [SettingController::class, 'index'])->name('settings.index');
         Route::put('/ajustes', [SettingController::class, 'update'])->name('settings.update');

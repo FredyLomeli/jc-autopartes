@@ -59,6 +59,7 @@
             step: {{ $initialStep }},
             showSummary: {{ !empty($cart['coupon']) ? 'true' : 'false' }},
             deliveryChoice: @js($initialDeliveryChoice),
+            paymentMethod: @js(old('delivery_method') === 'pickup' && old('payment_gateway') === 'cash_on_pickup' ? 'cash_on_pickup' : 'mercadopago'),
             merchandiseTotal: {{ $merchandiseTotal }},
             shippingQuote: @js($initialQuote ?? null),
             quoteLoading: false,
@@ -84,6 +85,9 @@
 
             selectDelivery(choice) {
                 this.deliveryChoice = choice;
+                if (choice !== 'pickup') {
+                    this.paymentMethod = 'mercadopago';
+                }
                 this.formError = '';
                 this.quoteError = '';
                 if (choice === 'ocurre' && this.shippingNeighborhood.trim() === '') {
@@ -994,18 +998,55 @@
                     </div>
                 </div>
 
-                <!-- Pasarela de Pago Mercado Pago -->
-                <div class="rounded-base border border-[#009EE3]/40 bg-[#009EE3]/5 p-4 flex items-center justify-between gap-4">
-                    <div class="flex items-center gap-3">
-                        <div class="w-10 h-10 rounded-full bg-[#009EE3] text-white flex items-center justify-center font-black text-xs shrink-0">
-                            MP
-                        </div>
-                        <div>
-                            <strong class="block text-sm font-black text-dark">Mercado Pago Checkout Pro</strong>
-                            <span class="block text-xs text-gray-600">Tarjetas de crédito/débito, SPEI o efectivo en OXXO.</span>
-                        </div>
+                <!-- Método de Pago -->
+                <input type="hidden" name="payment_gateway" :value="deliveryChoice === 'pickup' ? paymentMethod : 'mercadopago'">
+
+                <div class="space-y-2.5">
+                    <span class="block text-xs font-black uppercase tracking-wider text-gray-500">Elige cómo deseas pagar</span>
+
+                    <div class="grid grid-cols-1 gap-3" :class="deliveryChoice === 'pickup' ? 'sm:grid-cols-2' : ''">
+                        <button
+                            type="button"
+                            @click="paymentMethod = 'mercadopago'"
+                            :class="(deliveryChoice !== 'pickup' || paymentMethod === 'mercadopago')
+                                ? 'border-[#009EE3] bg-[#009EE3]/5 ring-2 ring-[#009EE3]/20'
+                                : 'border-border bg-white hover:border-gray-300'"
+                            class="text-left rounded-base border p-4 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                        >
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-10 h-10 rounded-full bg-[#009EE3] text-white flex items-center justify-center font-black text-xs shrink-0">
+                                    MP
+                                </div>
+                                <div>
+                                    <strong class="block text-sm font-black text-dark">Mercado Pago Checkout Pro</strong>
+                                    <span class="block text-xs text-gray-600">Tarjetas de crédito/débito, SPEI o efectivo en OXXO.</span>
+                                </div>
+                            </div>
+                            <span class="text-[11px] font-black text-[#009EE3] bg-white px-2.5 py-1 rounded border border-[#009EE3]/30 shrink-0">Seguro</span>
+                        </button>
+
+                        <button
+                            x-cloak
+                            x-show="deliveryChoice === 'pickup'"
+                            type="button"
+                            @click="paymentMethod = 'cash_on_pickup'"
+                            :class="paymentMethod === 'cash_on_pickup'
+                                ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/20'
+                                : 'border-border bg-white hover:border-gray-300'"
+                            class="text-left rounded-base border p-4 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                        >
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-black text-xs shrink-0">
+                                    $
+                                </div>
+                                <div>
+                                    <strong class="block text-sm font-black text-dark">Efectivo contra entrega en tienda</strong>
+                                    <span class="block text-xs text-gray-600">Apartamos tus piezas y pagas directo en mostrador al recoger.</span>
+                                </div>
+                            </div>
+                            <span class="text-[11px] font-black text-emerald-700 bg-white px-2.5 py-1 rounded border border-emerald-300 shrink-0">Mostrador</span>
+                        </button>
                     </div>
-                    <span class="text-[11px] font-black text-[#009EE3] bg-white px-2.5 py-1 rounded border border-[#009EE3]/30 shrink-0">Seguro</span>
                 </div>
 
                 <div class="pt-2 flex flex-col-reverse sm:flex-row items-center justify-between gap-3">
@@ -1019,15 +1060,29 @@
 
                     <button
                         type="submit"
-                        class="w-full sm:flex-1 bg-[#009EE3] hover:bg-[#0081BA] text-white font-black py-3.5 px-8 rounded-base text-sm uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                        :class="(deliveryChoice === 'pickup' && paymentMethod === 'cash_on_pickup')
+                            ? 'bg-emerald-600 hover:bg-emerald-700'
+                            : 'bg-[#009EE3] hover:bg-[#0081BA]'"
+                        class="w-full sm:flex-1 bg-[#009EE3] text-white font-black py-3.5 px-8 rounded-base text-sm uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer"
                     >
-                        <span>Pagar <span x-text="formattedGrandTotal()">{{ $totalFormatted }}</span> con Mercado Pago</span>
+                        <span
+                            x-text="(deliveryChoice === 'pickup' && paymentMethod === 'cash_on_pickup')
+                                ? 'Apartar Pedido para Pago en Tienda (' + formattedGrandTotal() + ')'
+                                : 'Pagar ' + formattedGrandTotal() + ' con Mercado Pago'"
+                        >
+                            Pagar {{ $totalFormatted }} con Mercado Pago
+                        </span>
                         <span>&rarr;</span>
                     </button>
                 </div>
 
                 <div class="text-center pt-2 border-t border-border space-y-1.5">
-                    <p class="text-[11px] text-gray-500">
+                    <p
+                        class="text-[11px] text-gray-500"
+                        x-text="(deliveryChoice === 'pickup' && paymentMethod === 'cash_on_pickup')
+                            ? 'Apartado inmediato de inventario sin pago anticipado en línea · Todas las piezas incluyen garantía escrita.'
+                            : 'Transacción cifrada y protegida por Mercado Pago · Todas las piezas incluyen garantía escrita.'"
+                    >
                         Transacción cifrada y protegida por Mercado Pago · Todas las piezas incluyen garantía escrita.
                     </p>
                     <p class="text-xs text-gray-600">

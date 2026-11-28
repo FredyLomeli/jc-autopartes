@@ -1,35 +1,44 @@
-@extends('layouts.public', [
-    'title' => '¡Pago Confirmado! — Orden ' . $order->order_number,
-    'metaDescription' => 'Tu compra ha sido acreditada exitosamente en JC Autopartes. Consulta aquí los detalles de tu orden y envío.',
-    'canonicalUrl' => route('checkout.success'),
-])
-
 @php
+    $isCashPending = $order->isCashOnPickup() && ! $order->isPaid();
     $business = config('business');
     $items = $order->items;
-    $whatsappText = "Hola JC Autopartes, acabo de realizar mi compra web con folio {$order->order_number} a nombre de {$order->customer_name}. Deseo dar seguimiento a mi pedido.";
+    $whatsappText = $isCashPending
+        ? "Hola JC Autopartes, acabo de apartar mi pedido web {$order->order_number} para pagar en efectivo al recoger en tienda a nombre de {$order->customer_name}."
+        : "Hola JC Autopartes, acabo de realizar mi compra web con folio {$order->order_number} a nombre de {$order->customer_name}. Deseo dar seguimiento a mi pedido.";
 @endphp
+
+@extends('layouts.public', [
+    'title' => ($isCashPending ? '¡Pedido Apartado! — Orden ' : '¡Pago Confirmado! — Orden ') . $order->order_number,
+    'metaDescription' => $isCashPending
+        ? 'Tu pedido quedó apartado en JC Autopartes para recolección y pago en efectivo directo en mostrador.'
+        : 'Tu compra ha sido acreditada exitosamente en JC Autopartes. Consulta aquí los detalles de tu orden y envío.',
+    'canonicalUrl' => route('checkout.success'),
+])
 
 @section('content')
     <div class="bg-surface py-8 sm:py-12 border-b border-border">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
             <!-- Tarjeta de Confirmación de Compra -->
             <div class="bg-white rounded-card border border-border p-6 sm:p-8 shadow-sm space-y-6">
-                <!-- Encabezado de Aprobación -->
+                <!-- Encabezado de Aprobación / Apartado -->
                 <div class="text-center space-y-3 pb-6 border-b border-border">
-                    <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 inline-flex items-center justify-center mx-auto ring-8 ring-emerald-50">
+                    <div class="w-16 h-16 rounded-full inline-flex items-center justify-center mx-auto ring-8 {{ $isCashPending ? 'bg-amber-100 text-amber-600 ring-amber-50' : 'bg-emerald-100 text-emerald-600 ring-emerald-50' }}">
                         <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
                         </svg>
                     </div>
-                    <span class="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold uppercase tracking-wider">
-                        Pago Acreditado Exitosamente
+                    <span class="inline-block px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider {{ $isCashPending ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800' }}">
+                        {{ $isCashPending ? 'Pedido Apartado — Pago en Efectivo al Recoger' : 'Pago Acreditado Exitosamente' }}
                     </span>
                     <h1 class="text-2xl sm:text-3xl font-extrabold text-dark tracking-tight">
-                        ¡Gracias por tu compra, {{ $order->customer_name }}!
+                        {{ $isCashPending ? '¡Apartamos tu refacción, ' . $order->customer_name . '!' : '¡Gracias por tu compra, ' . $order->customer_name . '!' }}
                     </h1>
                     <p class="text-sm text-gray-600 max-w-xl mx-auto">
-                        Hemos recibido el pago de tu refacción a través de Mercado Pago. Tu pedido ya está siendo preparado en nuestro almacén en Tepatitlán, Jalisco.
+                        @if($isCashPending)
+                            Tu pedido ya está apartado en nuestro almacén en Tepatitlán, Jalisco. Realiza el pago por <strong>${{ number_format($order->total, 2) }} MXN</strong> en efectivo directamente en mostrador al recoger tus piezas.
+                        @else
+                            Hemos recibido el pago de tu refacción a través de Mercado Pago. Tu pedido ya está siendo preparado en nuestro almacén en Tepatitlán, Jalisco.
+                        @endif
                     </p>
                     <div class="pt-2">
                         <span class="text-xs uppercase font-extrabold text-gray-500 block">Número de Folio:</span>

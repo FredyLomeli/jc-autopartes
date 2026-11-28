@@ -39,6 +39,7 @@ class StoreOrderRequest extends FormRequest
             'customer_email' => ['required', 'email', 'max:150'],
             'delivery_method' => ['required', 'string', 'in:' . Order::DELIVERY_SHIPPING . ',' . Order::DELIVERY_PICKUP],
             'delivery_variant' => ['nullable', 'string', 'in:domicilio,ocurre,pickup'],
+            'payment_gateway' => ['nullable', 'string', Rule::in([Order::GATEWAY_MERCADOPAGO, Order::GATEWAY_CASH_ON_PICKUP])],
             'shipping_postal_code' => ['required_if:delivery_method,' . Order::DELIVERY_SHIPPING, 'nullable', 'regex:/^[0-9]{5}$/'],
             'shipping_address' => ['required_if:delivery_method,' . Order::DELIVERY_SHIPPING, 'nullable', 'string', 'max:255'],
             'shipping_neighborhood' => ['required_if:delivery_method,' . Order::DELIVERY_SHIPPING, 'nullable', 'string', 'max:150'],
@@ -80,6 +81,22 @@ class StoreOrderRequest extends FormRequest
             'billing_cfdi_use.required_if' => 'Selecciona el Uso de CFDI para facturar.',
             'billing_postal_code.required_if' => 'El Código Postal fiscal (5 dígitos) es obligatorio para facturar.',
             'billing_postal_code.regex' => 'El Código Postal fiscal debe tener exactamente 5 dígitos.',
+            'payment_gateway.in' => 'El método de pago seleccionado no es válido.',
         ];
+    }
+
+    public function withValidator(\Illuminate\Validation\Validator $validator): void
+    {
+        $validator->after(function (\Illuminate\Validation\Validator $validator) {
+            if (
+                $this->input('payment_gateway') === Order::GATEWAY_CASH_ON_PICKUP
+                && $this->input('delivery_method') !== Order::DELIVERY_PICKUP
+            ) {
+                $validator->errors()->add(
+                    'payment_gateway',
+                    'El pago en efectivo contra entrega solo está disponible al seleccionar Recoger en Tienda.'
+                );
+            }
+        });
     }
 }

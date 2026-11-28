@@ -16,10 +16,30 @@ const props = defineProps({
 
 const statusForm = useForm({
     order_status: props.order.order_status,
-    notes: '',
+    notes: props.order.admin_notes || '',
+    tracking_carrier: props.order.tracking_carrier || '',
+    tracking_number: props.order.tracking_number || '',
 });
 
+const cancellationPresets = [
+    'Pieza no localizada en almacén',
+    'Pieza no está en óptimas condiciones',
+    'Cliente decidió no llevarla al recoger en tienda',
+];
+
+const cashForm = useForm({});
+
 const showStatusModal = ref(false);
+
+const confirmCashPayment = () => {
+    if (!confirm(`¿Confirmar que el cliente pagó ${props.order.formatted_total} en efectivo directo en tienda?`)) {
+        return;
+    }
+
+    cashForm.post(route('admin.orders.confirm-cash-payment', props.order.id), {
+        preserveScroll: true,
+    });
+};
 
 const updateStatus = () => {
     if (statusForm.order_status === 'cancelled') {
@@ -56,6 +76,8 @@ const getOrderStatusBadgeClass = (status) => {
     switch (status) {
         case 'preparing':
             return 'bg-blue-100 text-blue-800 border-blue-200';
+        case 'ready_for_pickup':
+            return 'bg-teal-100 text-teal-800 border-teal-200';
         case 'shipped':
             return 'bg-indigo-100 text-indigo-800 border-indigo-200';
         case 'delivered':
@@ -90,12 +112,25 @@ const getOrderStatusBadgeClass = (status) => {
                 </span>
             </div>
 
-            <!-- Botón Cambiar Estado -->
-            <div class="flex items-center gap-2">
+            <!-- Botones de Acción -->
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    v-if="order.can_confirm_cash_payment"
+                    type="button"
+                    @click="confirmCashPayment"
+                    :disabled="cashForm.processing"
+                    class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span>Confirmar Cobro en Efectivo</span>
+                </button>
+
                 <button
                     type="button"
                     @click="showStatusModal = !showStatusModal"
-                    class="bg-primary hover:bg-primary-dark text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors shadow-sm flex items-center gap-1.5"
+                    class="bg-primary hover:bg-primary-dark text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
                 >
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -124,32 +159,88 @@ const getOrderStatusBadgeClass = (status) => {
             <form @submit.prevent="updateStatus" class="space-y-4">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">Nuevo Estado</label>
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">
+                            Nuevo Estado ({{ order.delivery_method === 'pickup' ? 'Mostrador' : 'Envío Paquetería' }})
+                        </label>
                         <select
                             v-model="statusForm.order_status"
                             class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs text-dark focus:border-primary focus:bg-white"
                         >
-                            <option value="pending">Pendiente (Sin procesar)</option>
-                            <option value="preparing">En preparación (Almacén)</option>
-                            <option value="shipped">Enviado con guía (Paquetería)</option>
-                            <option value="delivered">Entregado al cliente</option>
-                            <option value="cancelled">Cancelado (Restituir inventario)</option>
+                            <option
+                                v-for="option in order.allowed_order_statuses"
+                                :key="option.value"
+                                :value="option.value"
+                            >
+                                {{ option.label }}
+                            </option>
                         </select>
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">Notas / Guía de Rastreo (Opcional)</label>
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">
+                            {{ statusForm.order_status === 'cancelled' ? 'Motivo de Cancelación (Opcional)' : 'Notas Internas (Opcional)' }}
+                        </label>
                         <input
                             v-model="statusForm.notes"
                             type="text"
-                            placeholder="Ej. Guía Paquetexpress 1234567890 o notas de empaque"
+                            :placeholder="statusForm.order_status === 'cancelled' ? 'Ej. Pieza no localizada o dañada' : 'Ej. Revisada y empaquetada sin novedad'"
                             class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs text-dark focus:border-primary focus:bg-white"
                         />
                     </div>
                 </div>
 
-                <div v-if="statusForm.order_status === 'cancelled'" class="bg-red-50 border border-red-200 p-3 rounded-base text-xs text-red-800">
-                    ⚠️ <strong>Atención:</strong> Cancelar una orden pagada marcará el pedido como cancelado y devolverá automáticamente las piezas al stock disponible en el almacén.
+                <!-- Datos de Paquetería (Solo envíos marcados como enviados) -->
+                <div
+                    v-if="order.delivery_method === 'shipping' && statusForm.order_status === 'shipped'"
+                    class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1"
+                >
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">Paquetería</label>
+                        <input
+                            v-model="statusForm.tracking_carrier"
+                            type="text"
+                            placeholder="Ej. Paquetexpress, Estafeta, FedEx"
+                            class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs text-dark focus:border-primary focus:bg-white"
+                        />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">Número de Guía</label>
+                        <input
+                            v-model="statusForm.tracking_number"
+                            type="text"
+                            placeholder="Ej. PE1234567890"
+                            class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs font-mono text-dark focus:border-primary focus:bg-white"
+                        />
+                    </div>
+                </div>
+
+                <!-- Recordatorio de cobro en mostrador -->
+                <div
+                    v-if="order.can_confirm_cash_payment && statusForm.order_status === 'delivered'"
+                    class="bg-amber-50 border border-amber-200 p-3 rounded-base text-xs text-amber-900"
+                >
+                    💵 <strong>Cobro pendiente en efectivo:</strong> Recuerda presionar <strong>«Confirmar Cobro en Efectivo»</strong> al recibir los {{ order.formatted_total }} del cliente en mostrador.
+                </div>
+
+                <!-- Motivos rápidos y alerta al cancelar -->
+                <div v-if="statusForm.order_status === 'cancelled'" class="space-y-2.5 bg-red-50 border border-red-200 p-3.5 rounded-base text-xs text-red-800">
+                    <div>
+                        ⚠️ <strong>Atención:</strong> Cancelar este pedido marcará la orden como cancelada y devolverá automáticamente las refacciones apartadas/pagadas al stock disponible.
+                        <span v-if="!order.is_cash_on_pickup && order.payment_status === 'paid'">
+                            Si el cobro ya fue acreditado en Mercado Pago, el reembolso monetario se realiza desde el panel de Mercado Pago.
+                        </span>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            v-for="preset in cancellationPresets"
+                            :key="preset"
+                            type="button"
+                            @click="statusForm.notes = preset"
+                            class="px-2 py-1 rounded bg-white hover:bg-red-100 border border-red-200 text-red-900 font-semibold text-[11px] transition-colors cursor-pointer"
+                        >
+                            {{ preset }}
+                        </button>
+                    </div>
                 </div>
 
                 <div class="flex justify-end gap-2 pt-2">
@@ -282,14 +373,29 @@ const getOrderStatusBadgeClass = (status) => {
                     </div>
                 </div>
 
-                <!-- Datos de Pago en Mercado Pago -->
+                <!-- Datos de Pago -->
                 <div class="bg-white rounded-card border border-border p-6 shadow-sm space-y-4">
-                    <h2 class="text-base font-extrabold text-dark border-b border-border pb-3 flex items-center justify-between">
-                        <span>Detalles de Transacción (Mercado Pago)</span>
+                    <h2 class="text-base font-extrabold text-dark border-b border-border pb-3 flex items-center justify-between gap-2">
+                        <span>Detalles de Transacción ({{ order.payment_gateway_label }})</span>
                         <span class="text-xs text-gray-400 uppercase font-mono">{{ order.payment_gateway || 'mercadopago' }}</span>
                     </h2>
 
-                    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <dl v-if="order.is_cash_on_pickup" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <dt class="font-bold text-gray-500 uppercase">Método de Cobro</dt>
+                            <dd class="text-sm font-bold text-emerald-700 mt-0.5">
+                                {{ order.payment_gateway_label }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="font-bold text-gray-500 uppercase">Fecha de Cobro en Mostrador</dt>
+                            <dd class="font-medium text-dark mt-0.5">
+                                {{ order.paid_at_formatted || 'Pendiente de cobro al recoger en tienda' }}
+                            </dd>
+                        </div>
+                    </dl>
+
+                    <dl v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                         <div>
                             <dt class="font-bold text-gray-500 uppercase">ID de Cobro en Mercado Pago</dt>
                             <dd class="font-mono text-sm font-bold text-dark mt-0.5">
@@ -395,6 +501,36 @@ const getOrderStatusBadgeClass = (status) => {
                         <p class="text-gray-500 text-[11px]">
                             Horario: {{ business.hours.weekdays }} · {{ business.hours.saturday }}
                         </p>
+                    </div>
+                </div>
+
+                <!-- Tarjeta de Seguimiento Logístico / Motivo de Cancelación -->
+                <div
+                    v-if="order.tracking_number || order.tracking_carrier || order.admin_notes || order.cancellation_reason"
+                    class="bg-white rounded-card border border-border p-5 shadow-sm space-y-2.5 text-xs"
+                >
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-dark border-b border-border pb-2">
+                        Seguimiento y Notas de Almacén
+                    </h3>
+
+                    <div v-if="order.tracking_carrier || order.tracking_number">
+                        <span class="text-gray-500 block">Guía de Paquetería:</span>
+                        <strong class="text-dark font-mono block">
+                            {{ [order.tracking_carrier, order.tracking_number].filter(Boolean).join(' · ') }}
+                        </strong>
+                    </div>
+
+                    <div v-if="order.admin_notes">
+                        <span class="text-gray-500 block">Notas internas:</span>
+                        <p class="text-dark font-medium">{{ order.admin_notes }}</p>
+                    </div>
+
+                    <div v-if="order.cancellation_reason" class="bg-red-50 border border-red-200 rounded p-2.5 text-red-900">
+                        <span class="font-bold uppercase text-[10px] block">Motivo de Cancelación:</span>
+                        <p class="font-semibold mt-0.5">{{ order.cancellation_reason }}</p>
+                        <span v-if="order.cancelled_at_formatted" class="block text-[10px] text-red-700 mt-1">
+                            Cancelado el {{ order.cancelled_at_formatted }}
+                        </span>
                     </div>
                 </div>
 

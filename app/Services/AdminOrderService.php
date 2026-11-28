@@ -128,6 +128,11 @@ class AdminOrderService
             'formatted_total' => $this->priceService->format($order->total),
             'payment_status' => $order->payment_status,
             'payment_status_label' => $order->paymentStatusLabel(),
+            'payment_gateway' => $order->payment_gateway,
+            'payment_gateway_label' => $order->paymentGatewayLabel(),
+            'is_cash_on_pickup' => $order->isCashOnPickup(),
+            'tracking_carrier' => $order->trackingCarrier(),
+            'tracking_number' => $order->trackingNumber(),
             'order_status' => $order->order_status,
             'order_status_label' => $order->orderStatusLabel(),
             'paid_at_formatted' => $order->paid_at ? $order->paid_at->format('d/m/Y H:i') : null,
@@ -206,9 +211,25 @@ class AdminOrderService
             'currency' => $order->currency ?? 'MXN',
             'payment_status' => $order->payment_status,
             'payment_status_label' => $order->paymentStatusLabel(),
+            'payment_gateway' => $order->payment_gateway,
+            'payment_gateway_label' => $order->paymentGatewayLabel(),
+            'is_cash_on_pickup' => $order->isCashOnPickup(),
+            'tracking_carrier' => $order->trackingCarrier(),
+            'tracking_number' => $order->trackingNumber(),
             'order_status' => $order->order_status,
             'order_status_label' => $order->orderStatusLabel(),
+            'allowed_order_statuses' => collect($order->allowedOrderStatuses())->map(fn (string $status) => [
+                'value' => $status,
+                'label' => Order::statusLabel($status, $order->delivery_method),
+            ])->all(),
+            'tracking_carrier' => $order->trackingCarrier(),
+            'tracking_number' => $order->trackingNumber(),
+            'admin_notes' => $order->adminNotes(),
+            'cancellation_reason' => $order->cancellationReason(),
             'payment_gateway' => $order->payment_gateway,
+            'payment_gateway_label' => $order->paymentGatewayLabel(),
+            'is_cash_on_pickup' => $order->isCashOnPickup(),
+            'can_confirm_cash_payment' => $order->isCashOnPickup() && $order->isPendingPayment() && ! $order->isCancelled(),
             'mercadopago_preference_id' => $order->mercadopago_preference_id,
             'mercadopago_payment_id' => $order->mercadopago_payment_id,
             'mercadopago_payment_type' => $order->mercadopago_payment_type,
@@ -220,39 +241,61 @@ class AdminOrderService
     }
 
     /**
-     * Actualiza el estado logístico de un pedido.
+     * Actualiza el estado logístico de un pedido validando las transiciones permitidas por modalidad de entrega.
      */
-    public function updateOrderStatus(Order $order, string $newStatus, ?string $notes = null): Order
-    {
-        $validStatuses = [
-            Order::STATUS_PENDING,
-            Order::STATUS_PREPARING,
-            Order::STATUS_SHIPPED,
-            Order::STATUS_DELIVERED,
-            Order::STATUS_CANCELLED,
-        ];
-
-        if (! in_array($newStatus, $validStatuses, true)) {
+    public function updateOrderStatus(
+        Order $order,
+        string $newStatus,
+        ?string $notes = null,
+        ?string $trackingCarrier = null,
+        ?string $trackingNumber = null,
+    ): Order {
+        if (! in_array($newStatus, Order::allOrderStatuses(), true)) {
             throw new \InvalidArgumentException("Estado de pedido «{$newStatus}» no válido.");
         }
 
-        // Si se cancela la orden, delegamos a OrderService para que restituya el stock si ya estaba pagada
+        if (! in_array($newStatus, $order->allowedOrderStatuses(), true)) {
+            throw new \InvalidArgumentException("El estado «{$newStatus}» no aplica para la modalidad de entrega de este pedido.");
+        }
+
+        // Si se cancela la orden, delegamos a OrderService para que restituya el stock si estaba pagada o apartada
         if ($newStatus === Order::STATUS_CANCELLED) {
-            return $this->orderService->cancelOrder($order, $notes ?? 'Cancelado desde panel de administración');
+            $reason = $notes !== null && trim($notes) !== ''
+                ? trim($notes)
+                : 'Cancelado desde panel de administración';
+
+            return $this->orderService->cancelOrder($order, $reason);
         }
 
         $order->order_status = $newStatus;
 
-        if ($notes !== null) {
-            $metadata = $order->metadata ?? [];
-            $metadata['admin_notes'] = $notes;
-            $metadata['status_updated_at'] = now()->toIso8601String();
-            $order->metadata = $metadata;
+        $metadata = $order->metadata ?? [];
+        $metadata['status_updated_at'] = now()->toIso8601String();
+
+        if ($notes !== null && trim($notes) !== '') {
+            $metadata['admin_notes'] = trim($notes);
         }
 
+        if ($trackingCarrier !== null && trim($trackingCarrier) !== '') {
+            $metadata['tracking_carrier'] = trim($trackingCarrier);
+        }
+
+        if ($trackingNumber !== null && trim($trackingNumber) !== '') {
+            $metadata['tracking_number'] = trim($trackingNumber);
+        }
+
+        $order->metadata = $metadata;
         $order->save();
 
         return $order->fresh();
+    }
+
+    /**
+     * Confirma en mostrador que un pedido contra entrega fue liquidado en efectivo.
+     */
+    public function confirmCashPickupPayment(Order $order): Order
+    {
+        return $this->orderService->markCashPickupAsPaid($order);
     }
 
     /**
