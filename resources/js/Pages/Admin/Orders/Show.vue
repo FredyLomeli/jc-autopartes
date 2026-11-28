@@ -271,6 +271,10 @@ const getOrderStatusBadgeClass = (status) => {
                                 {{ order.shipping_cost > 0 ? order.formatted_shipping_cost : 'Sin costo' }}
                             </span>
                         </div>
+                        <div v-if="order.tax_amount > 0" class="flex justify-between text-gray-700 font-semibold">
+                            <span>IVA (16% — Facturación):</span>
+                            <span class="font-bold text-dark font-mono">{{ order.formatted_tax_amount }}</span>
+                        </div>
                         <div class="flex justify-between items-baseline pt-2 border-t border-border">
                             <span class="font-extrabold text-dark">Total del Pedido:</span>
                             <span class="font-extrabold text-primary font-mono text-lg">{{ order.formatted_total }}</span>
@@ -391,6 +395,30 @@ const getOrderStatusBadgeClass = (status) => {
                         <p class="text-gray-500 text-[11px]">
                             Horario: {{ business.hours.weekdays }} · {{ business.hours.saturday }}
                         </p>
+                    </div>
+                </div>
+
+                <!-- Tarjeta de Facturación CFDI -->
+                <div v-if="order.requires_invoice" class="bg-blue-50/70 rounded-card border border-blue-200 p-5 shadow-sm space-y-2.5 text-xs">
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-blue-950 border-b border-blue-200 pb-2 flex items-center justify-between">
+                        <span>Datos Fiscales para Facturar</span>
+                        <span class="px-2 py-0.5 rounded bg-blue-100 text-blue-900 font-bold text-[10px]">+16% IVA</span>
+                    </h3>
+                    <div>
+                        <span class="text-blue-800 block">RFC:</span>
+                        <strong class="font-mono text-sm text-blue-950">{{ order.billing_rfc }}</strong>
+                    </div>
+                    <div>
+                        <span class="text-blue-800 block">Razón Social:</span>
+                        <strong class="text-blue-950 block">{{ order.billing_name }}</strong>
+                    </div>
+                    <div>
+                        <span class="text-blue-800 block">Régimen Fiscal:</span>
+                        <span class="font-semibold text-blue-950">{{ order.billing_tax_regime_label }}</span>
+                    </div>
+                    <div>
+                        <span class="text-blue-800 block">Uso de CFDI / C.P. Fiscal:</span>
+                        <span class="font-semibold text-blue-950">{{ order.billing_cfdi_use_label }} · C.P. {{ order.billing_postal_code }}</span>
                     </div>
                 </div>
             </div>

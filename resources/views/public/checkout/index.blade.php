@@ -74,6 +74,12 @@
             shippingCity: @js(old('shipping_city', '')),
             shippingState: @js(old('shipping_state', '')),
             shippingNotes: @js(old('shipping_notes', '')),
+            requiresInvoice: @js((bool) old('requires_invoice', false)),
+            billingRfc: @js(old('billing_rfc', '')),
+            billingName: @js(old('billing_name', '')),
+            billingTaxRegime: @js(old('billing_tax_regime', '612')),
+            billingCfdiUse: @js(old('billing_cfdi_use', 'G03')),
+            billingPostalCode: @js(old('billing_postal_code', '')),
             formError: '',
 
             selectDelivery(choice) {
@@ -130,6 +136,15 @@
                 return this.hasValidQuote() ? Number(this.shippingQuote.cost || 0) : 0;
             },
 
+            taxableBase() {
+                return Math.max(0, Number(this.merchandiseTotal || 0) + this.shippingCost());
+            },
+
+            taxAmount() {
+                if (!this.requiresInvoice) return 0;
+                return Math.round(this.taxableBase() * 0.16 * 100) / 100;
+            },
+
             formatMxn(amount) {
                 return '$' + Number(amount || 0).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
@@ -137,8 +152,12 @@
                 }) + ' MXN';
             },
 
+            formattedTaxAmount() {
+                return this.formatMxn(this.taxAmount());
+            },
+
             formattedGrandTotal() {
-                return this.formatMxn(this.merchandiseTotal + this.shippingCost());
+                return this.formatMxn(this.taxableBase() + this.taxAmount());
             },
 
             async fetchShippingQuote() {
@@ -232,6 +251,25 @@
                     }
                     if (this.shippingCity.trim().length < 2 || this.shippingState.trim().length < 2) {
                         this.formError = 'Ingresa la ciudad/municipio y el estado de destino.';
+                        return false;
+                    }
+                }
+                if (this.requiresInvoice) {
+                    const cleanRfc = this.billingRfc.trim().toUpperCase();
+                    if (!/^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/.test(cleanRfc)) {
+                        this.formError = 'Ingresa un RFC válido de 12 o 13 caracteres (sin espacios ni guiones) para facturar.';
+                        return false;
+                    }
+                    if (this.billingName.trim().length < 3) {
+                        this.formError = 'Ingresa tu Razón Social o Nombre fiscal para facturar.';
+                        return false;
+                    }
+                    if (!this.billingTaxRegime || !this.billingCfdiUse) {
+                        this.formError = 'Selecciona tu Régimen Fiscal y Uso de CFDI.';
+                        return false;
+                    }
+                    if (!/^[0-9]{5}$/.test(this.billingPostalCode.trim())) {
+                        this.formError = 'Ingresa un Código Postal fiscal válido de 5 dígitos.';
                         return false;
                     }
                 }
@@ -766,6 +804,112 @@
                     <p class="text-xs text-gray-500">{{ $hoursWeekdays }} · {{ $hoursSaturday }}</p>
                 </div>
 
+                <!-- Bloque C: Facturación Opcional (+16% IVA sobre productos y envío) -->
+                <div class="pt-4 border-t border-border space-y-4">
+                    <label class="flex items-start gap-3 p-3.5 rounded-base border border-border bg-surface/70 hover:border-primary/60 transition-colors cursor-pointer">
+                        <input
+                            type="checkbox"
+                            name="requires_invoice"
+                            value="1"
+                            x-model="requiresInvoice"
+                            class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary"
+                        >
+                        <div class="text-xs sm:text-sm">
+                            <span class="font-extrabold text-dark block">Requiero factura (+16% IVA)</span>
+                            <span class="text-xs text-gray-600 block mt-0.5">
+                                Los precios publicados no incluyen IVA. Si requieres CFDI, marca esta casilla para agregar el 16% de IVA sobre refacciones y envío.
+                            </span>
+                        </div>
+                    </label>
+
+                    <div x-cloak x-show="requiresInvoice" x-transition class="rounded-base border border-primary/25 bg-white p-4 space-y-4">
+                        <h3 class="text-xs font-black uppercase tracking-wider text-primary">Datos Fiscales para Facturación (CFDI 4.0)</h3>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label for="billing-rfc" class="block text-xs font-bold text-gray-700 mb-1">RFC *</label>
+                                <input
+                                    id="billing-rfc"
+                                    type="text"
+                                    name="billing_rfc"
+                                    x-model="billingRfc"
+                                    maxlength="13"
+                                    placeholder="Ej. XAXX010101000"
+                                    class="w-full rounded-base border @error('billing_rfc') border-red-500 @else border-border @enderror bg-surface px-3.5 py-2.5 text-sm font-mono uppercase text-dark focus:border-primary focus:bg-white"
+                                >
+                                @error('billing_rfc')
+                                    <p class="text-xs text-red-600 mt-1 font-semibold">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label for="billing-postal-code" class="block text-xs font-bold text-gray-700 mb-1">Código Postal Fiscal *</label>
+                                <input
+                                    id="billing-postal-code"
+                                    type="text"
+                                    name="billing_postal_code"
+                                    x-model="billingPostalCode"
+                                    maxlength="5"
+                                    placeholder="Ej. 47600"
+                                    class="w-full rounded-base border @error('billing_postal_code') border-red-500 @else border-border @enderror bg-surface px-3.5 py-2.5 text-sm font-mono text-dark focus:border-primary focus:bg-white"
+                                >
+                                @error('billing_postal_code')
+                                    <p class="text-xs text-red-600 mt-1 font-semibold">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div class="sm:col-span-2">
+                                <label for="billing-name" class="block text-xs font-bold text-gray-700 mb-1">Razón Social o Nombre Fiscal *</label>
+                                <input
+                                    id="billing-name"
+                                    type="text"
+                                    name="billing_name"
+                                    x-model="billingName"
+                                    placeholder="Tal como aparece en tu Constancia de Situación Fiscal"
+                                    class="w-full rounded-base border @error('billing_name') border-red-500 @else border-border @enderror bg-surface px-3.5 py-2.5 text-sm text-dark focus:border-primary focus:bg-white"
+                                >
+                                @error('billing_name')
+                                    <p class="text-xs text-red-600 mt-1 font-semibold">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label for="billing-tax-regime" class="block text-xs font-bold text-gray-700 mb-1">Régimen Fiscal *</label>
+                                <select
+                                    id="billing-tax-regime"
+                                    name="billing_tax_regime"
+                                    x-model="billingTaxRegime"
+                                    class="w-full rounded-base border @error('billing_tax_regime') border-red-500 @else border-border @enderror bg-surface px-3 py-2.5 text-xs text-dark focus:border-primary focus:bg-white"
+                                >
+                                    @foreach(\App\Models\Order::TAX_REGIMES as $code => $label)
+                                        <option value="{{ $code }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                                @error('billing_tax_regime')
+                                    <p class="text-xs text-red-600 mt-1 font-semibold">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            <div>
+                                <label for="billing-cfdi-use" class="block text-xs font-bold text-gray-700 mb-1">Uso de CFDI *</label>
+                                <select
+                                    id="billing-cfdi-use"
+                                    name="billing_cfdi_use"
+                                    x-model="billingCfdiUse"
+                                    class="w-full rounded-base border @error('billing_cfdi_use') border-red-500 @else border-border @enderror bg-surface px-3 py-2.5 text-xs text-dark focus:border-primary focus:bg-white"
+                                >
+                                    @foreach(\App\Models\Order::CFDI_USES as $code => $label)
+                                        <option value="{{ $code }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                                @error('billing_cfdi_use')
+                                    <p class="text-xs text-red-600 mt-1 font-semibold">{{ $message }}</p>
+                                @enderror
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="pt-4 border-t border-border flex items-center justify-between gap-4">
                     <button
                         type="button"
@@ -833,6 +977,15 @@
                     <div class="flex justify-between text-gray-600">
                         <span>Entrega (<span x-text="deliveryLabel()"></span>)</span>
                         <span class="font-semibold text-dark" x-text="deliveryChoice === 'pickup' ? '$0.00 MXN (Mostrador)' : (hasValidQuote() ? shippingQuote.formatted_cost : 'Por cotizar con C.P.')"></span>
+                    </div>
+
+                    <div x-cloak x-show="requiresInvoice" class="flex justify-between text-gray-700 font-semibold">
+                        <span>IVA (16% — Facturación sobre piezas y envío)</span>
+                        <span class="font-bold text-dark" x-text="formattedTaxAmount()">$0.00 MXN</span>
+                    </div>
+
+                    <div x-cloak x-show="!requiresInvoice" class="text-[11px] text-gray-500 text-right">
+                        Pedido sin factura (precios sin IVA). Puedes activar <strong>«Requiero factura (+16% IVA)»</strong> en el Paso 2.
                     </div>
 
                     <div class="flex justify-between items-baseline pt-3 border-t border-border">

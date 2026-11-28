@@ -120,11 +120,25 @@
                                 {{ $order->shipping_cost > 0 ? '$' . number_format($order->shipping_cost, 2) . ' MXN' : 'Sin costo' }}
                             </td>
                         </tr>
+                        @if($order->taxAmount() > 0)
+                            <tr>
+                                <td style="color: #6b7280;">IVA (16% — Facturación):</td>
+                                <td style="text-align: right; font-weight: 700;">${{ number_format($order->taxAmount(), 2) }} MXN</td>
+                            </tr>
+                        @endif
                         <tr>
                             <td class="grand-total">Total Pagado:</td>
                             <td class="grand-total" style="text-align: right;">${{ number_format($order->total, 2) }} MXN</td>
                         </tr>
                     </table>
+
+                    @if($order->requiresInvoice())
+                        <div style="margin-top: 20px; padding: 14px; background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; font-size: 12px; color: #1e3a8a;">
+                            <strong style="display: block; margin-bottom: 4px; text-transform: uppercase;">Datos Fiscales para Facturación</strong>
+                            RFC: <strong>{{ $order->billing_rfc }}</strong> · Razón Social: <strong>{{ $order->billing_name }}</strong><br>
+                            Régimen: {{ $order->billingTaxRegimeLabel() }} · Uso CFDI: {{ $order->billingCfdiUseLabel() }} · C.P. Fiscal: {{ $order->billing_postal_code }}
+                        </div>
+                    @endif
 
                     <!-- Soporte WhatsApp -->
                     <div style="text-align: center; margin-top: 32px; padding-top: 24px; border-top: 1px solid #e5e7eb;">

@@ -298,6 +298,12 @@ const getOrderStatusBadgeClass = (status) => {
                                 <span class="font-extrabold text-dark font-mono text-sm block">
                                     {{ order.formatted_total }}
                                 </span>
+                                <span
+                                    v-if="order.requires_invoice"
+                                    class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[10px] font-bold"
+                                >
+                                    Factura (+IVA)
+                                </span>
                             </td>
 
                             <!-- Estado de Pago -->

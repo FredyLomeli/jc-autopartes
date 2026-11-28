@@ -67,6 +67,7 @@ class CheckoutController extends Controller
         $validated = $request->validate([
             'postal_code' => ['required_unless:delivery_variant,pickup', 'nullable', 'regex:/^[0-9]{5}$/'],
             'delivery_variant' => ['nullable', 'string', 'in:domicilio,ocurre,pickup'],
+            'requires_invoice' => ['nullable', 'boolean'],
         ], [
             'postal_code.required_unless' => 'Ingresa tu Código Postal de 5 dígitos para cotizar el envío.',
             'postal_code.regex' => 'El Código Postal debe constar exactamente de 5 dígitos numéricos.',
@@ -88,13 +89,19 @@ class CheckoutController extends Controller
 
         $merchandiseTotal = (float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0);
         $shippingCost = (float) ($quote['cost'] ?? 0.0);
-        $grandTotal = round($merchandiseTotal + $shippingCost, 2);
+        $requiresInvoice = filter_var($validated['requires_invoice'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $taxableBase = max(0.0, round($merchandiseTotal + $shippingCost, 2));
+        $taxAmount = $requiresInvoice ? round($taxableBase * PriceService::MEXICO_IVA_RATE, 2) : 0.0;
+        $grandTotal = round($taxableBase + $taxAmount, 2);
+        $priceService = app(PriceService::class);
 
         return response()->json([
             'ok' => true,
             'quote' => $quote,
+            'tax_amount' => $taxAmount,
+            'formatted_tax_amount' => $priceService->format($taxAmount),
             'grand_total' => $grandTotal,
-            'formatted_grand_total' => app(PriceService::class)->format($grandTotal),
+            'formatted_grand_total' => $priceService->format($grandTotal),
         ]);
     }
 
@@ -122,6 +129,12 @@ class CheckoutController extends Controller
                 'shipping_city',
                 'shipping_state',
                 'shipping_notes',
+                'requires_invoice',
+                'billing_rfc',
+                'billing_name',
+                'billing_tax_regime',
+                'billing_cfdi_use',
+                'billing_postal_code',
             ]);
 
         try {

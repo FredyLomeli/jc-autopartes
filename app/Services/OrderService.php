@@ -79,9 +79,27 @@ class OrderService
         $shippingCost = $deliveryMethod === Order::DELIVERY_PICKUP
             ? 0.00
             : round((float) ($customerData['shipping_cost'] ?? 0.0), 2);
-        $total = max(0.0, round($itemsSubtotal - $discount + $shippingCost, 2));
 
-        return DB::transaction(function () use ($customerData, $items, $deliveryMethod, $deliveryVariant, $itemsSubtotal, $discount, $shippingCost, $total, $cart) {
+        $requiresInvoice = filter_var($customerData['requires_invoice'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $taxableBase = max(0.0, round($itemsSubtotal - $discount + $shippingCost, 2));
+        $taxRate = $requiresInvoice ? PriceService::MEXICO_IVA_RATE : 0.0;
+        $taxAmount = $requiresInvoice ? round($taxableBase * $taxRate, 2) : 0.00;
+        $total = round($taxableBase + $taxAmount, 2);
+
+        return DB::transaction(function () use (
+            $customerData,
+            $items,
+            $deliveryMethod,
+            $deliveryVariant,
+            $itemsSubtotal,
+            $discount,
+            $shippingCost,
+            $requiresInvoice,
+            $taxRate,
+            $taxAmount,
+            $total,
+            $cart
+        ) {
             $orderNumber = $this->generateOrderNumber();
 
             /** @var Order $order */
@@ -98,6 +116,15 @@ class OrderService
                 'shipping_postal_code' => $deliveryMethod === Order::DELIVERY_SHIPPING ? ($customerData['shipping_postal_code'] ?? null) : null,
                 'shipping_notes' => $customerData['shipping_notes'] ?? null,
                 'items_subtotal' => $itemsSubtotal,
+                'discount_amount' => $discount,
+                'requires_invoice' => $requiresInvoice,
+                'tax_rate' => $taxRate,
+                'tax_amount' => $taxAmount,
+                'billing_rfc' => $requiresInvoice ? strtoupper(trim((string) ($customerData['billing_rfc'] ?? ''))) : null,
+                'billing_name' => $requiresInvoice ? trim((string) ($customerData['billing_name'] ?? '')) : null,
+                'billing_tax_regime' => $requiresInvoice ? trim((string) ($customerData['billing_tax_regime'] ?? '')) : null,
+                'billing_cfdi_use' => $requiresInvoice ? trim((string) ($customerData['billing_cfdi_use'] ?? '')) : null,
+                'billing_postal_code' => $requiresInvoice ? trim((string) ($customerData['billing_postal_code'] ?? '')) : null,
                 'shipping_cost' => $shippingCost,
                 'total' => $total,
                 'currency' => 'MXN',

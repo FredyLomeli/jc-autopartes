@@ -125,6 +125,14 @@
                         </tbody>
                     </table>
 
+                    @if($order->requiresInvoice())
+                        <div style="margin-top: 16px; padding: 14px; background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; font-size: 12px; color: #1e3a8a;">
+                            <strong style="display: block; margin-bottom: 4px; text-transform: uppercase;">Requiere Factura (+16% IVA: ${{ number_format($order->taxAmount(), 2) }} MXN)</strong>
+                            RFC: <strong>{{ $order->billing_rfc }}</strong> · Razón Social: <strong>{{ $order->billing_name }}</strong><br>
+                            Régimen: {{ $order->billingTaxRegimeLabel() }} · Uso CFDI: {{ $order->billingCfdiUseLabel() }} · C.P. Fiscal: {{ $order->billing_postal_code }}
+                        </div>
+                    @endif
+
                     <div style="text-align: center; margin-top: 24px;">
                         <a href="{{ url('/admin/pedidos') }}" class="btn-panel" target="_blank">
                             Abrir Panel de Pedidos en Sistema Web &rarr;

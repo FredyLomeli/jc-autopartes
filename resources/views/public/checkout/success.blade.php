@@ -136,11 +136,32 @@
                             {{ $order->shipping_cost > 0 ? '$' . number_format($order->shipping_cost, 2) . ' MXN' : 'Sin costo adicional' }}
                         </span>
                     </div>
+                    @if($order->taxAmount() > 0)
+                        <div class="flex justify-between text-gray-600">
+                            <span>IVA (16% — Facturación):</span>
+                            <span class="font-bold text-dark">${{ number_format($order->taxAmount(), 2) }} MXN</span>
+                        </div>
+                    @endif
                     <div class="flex justify-between items-baseline pt-2 border-t border-border">
                         <span class="font-extrabold text-dark text-base">Total Pagado:</span>
                         <span class="font-extrabold text-primary text-xl font-mono">${{ number_format($order->total, 2) }} MXN</span>
                     </div>
                 </div>
+
+                @if($order->requiresInvoice())
+                    <div class="bg-blue-50/70 rounded-base border border-blue-200 p-4 text-xs space-y-1">
+                        <strong class="block text-blue-950 uppercase tracking-wider font-extrabold">Datos Fiscales Registrados para Facturación</strong>
+                        <p class="text-blue-900">
+                            <strong>RFC:</strong> <span class="font-mono">{{ $order->billing_rfc }}</span> ·
+                            <strong>Razón Social:</strong> {{ $order->billing_name }}
+                        </p>
+                        <p class="text-blue-900">
+                            <strong>Régimen:</strong> {{ $order->billingTaxRegimeLabel() }} ·
+                            <strong>Uso CFDI:</strong> {{ $order->billingCfdiUseLabel() }} ·
+                            <strong>C.P. Fiscal:</strong> {{ $order->billing_postal_code }}
+                        </p>
+                    </div>
+                @endif
 
                 <!-- Acciones y Soporte WhatsApp -->
                 <div class="pt-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
