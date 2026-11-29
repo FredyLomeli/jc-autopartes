@@ -36,6 +36,20 @@ const props = defineProps({
             user_id: null,
         }),
     },
+    mercadopagoStatus: {
+        type: Object,
+        default: () => ({
+            has_credentials: false,
+            has_env_token: false,
+            connected: false,
+            user_id: null,
+            expires_at_formatted: null,
+            is_expired: false,
+            sandbox: true,
+            redirect_uri: '',
+            webhook_url: '',
+        }),
+    },
 });
 
 const activeTab = ref('general');
@@ -138,6 +152,14 @@ const disconnectMercadoLibre = () => {
     }
 };
 
+const disconnectMercadoPago = () => {
+    if (confirm('¿Desvincular la cuenta de Mercado Pago? Los cobros en línea volverán al modo respaldo o simulación.')) {
+        router.delete(route('admin.mercadopago.disconnect'), {
+            preserveScroll: true,
+        });
+    }
+};
+
 const recalculateForm = useForm({
     discount_percentage: props.settings?.ml_web_discount_percentage ?? props.pricingStats?.discount_percentage ?? 10,
 });
@@ -165,7 +187,7 @@ const previewWebPrice = () => {
     <AdminLayout>
         <Head title="Ajustes de Empresa — JC Autopartes" />
 
-        <div class="space-y-6">
+        <div class="space-y-6 min-w-0 max-w-full">
             <!-- Encabezado -->
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
@@ -205,38 +227,56 @@ const previewWebPrice = () => {
             </div>
 
             <!-- Pestañas de navegación -->
-            <div class="border-b border-gray-200 flex gap-2">
+            <div class="border-b border-gray-200 flex flex-wrap gap-1.5 sm:gap-2 pb-3 sm:pb-0">
                 <button
                     type="button"
                     @click="activeTab = 'general'"
-                    :class="activeTab === 'general' ? 'border-primary text-dark font-extrabold' : 'border-transparent text-gray-500 hover:text-dark hover:border-gray-300 font-medium'"
-                    class="py-3 px-4 text-sm border-b-2 transition"
+                    :class="activeTab === 'general'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
                     Identidad y Garantía
                 </button>
                 <button
                     type="button"
                     @click="activeTab = 'contact'"
-                    :class="activeTab === 'contact' ? 'border-primary text-dark font-extrabold' : 'border-transparent text-gray-500 hover:text-dark hover:border-gray-300 font-medium'"
-                    class="py-3 px-4 text-sm border-b-2 transition"
+                    :class="activeTab === 'contact'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
-                    Contacto, Ubicación y Horarios
+                    Contacto y Horarios
                 </button>
                 <button
                     type="button"
                     @click="activeTab = 'social'"
-                    :class="activeTab === 'social' ? 'border-primary text-dark font-extrabold' : 'border-transparent text-gray-500 hover:text-dark hover:border-gray-300 font-medium'"
-                    class="py-3 px-4 text-sm border-b-2 transition"
+                    :class="activeTab === 'social'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
                     Redes y Mercado Libre
                 </button>
                 <button
                     type="button"
-                    @click="activeTab = 'philosophy'"
-                    :class="activeTab === 'philosophy' ? 'border-primary text-dark font-extrabold' : 'border-transparent text-gray-500 hover:text-dark hover:border-gray-300 font-medium'"
-                    class="py-3 px-4 text-sm border-b-2 transition"
+                    @click="activeTab = 'payments'"
+                    :class="activeTab === 'payments'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
-                    Filosofía Corporativa 2026
+                    Mercado Pago y MSI
+                </button>
+                <button
+                    type="button"
+                    @click="activeTab = 'philosophy'"
+                    :class="activeTab === 'philosophy'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
+                >
+                    Filosofía 2026
                 </button>
             </div>
 
@@ -461,7 +501,57 @@ const previewWebPrice = () => {
                     </div>
                 </div>
 
-                <!-- TAB 4: FILOSOFÍA 2026 -->
+                <!-- TAB 4: MERCADO PAGO Y MSI -->
+                <div v-show="activeTab === 'payments'" class="bg-white rounded-base border border-gray-200 p-6 shadow-sm space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+                        <div>
+                            <h2 class="text-base font-bold text-dark">Meses Sin Intereses (MSI) en Tienda Web</h2>
+                            <p class="text-xs text-gray-500">
+                                Controla si los compradores pueden pagar a Meses Sin Intereses con tarjetas participantes en Mercado Pago Checkout Pro (el costo financiero lo absorbe la tienda según tu plan MP).
+                            </p>
+                        </div>
+                        <span
+                            :class="form.settings.mp_msi_enabled === '1' || form.settings.mp_msi_enabled === true ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-700'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold self-start sm:self-auto"
+                        >
+                            {{ form.settings.mp_msi_enabled === '1' || form.settings.mp_msi_enabled === true ? `Activo (${form.settings.mp_msi_max_installments || 6} MSI máx.)` : 'Desactivado (1 pago)' }}
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+                        <label class="flex items-start gap-3 p-4 rounded-base border border-border bg-surface cursor-pointer">
+                            <input
+                                type="checkbox"
+                                :checked="form.settings.mp_msi_enabled === '1' || form.settings.mp_msi_enabled === true"
+                                @change="form.settings.mp_msi_enabled = $event.target.checked ? '1' : '0'"
+                                class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary"
+                            />
+                            <div class="text-xs space-y-0.5">
+                                <span class="block font-extrabold text-dark">Habilitar Meses Sin Intereses (MSI)</span>
+                                <span class="block text-gray-600">
+                                    Al desactivar, Checkout Pro limitará las tarjetas a pago de contado (1 exhibición).
+                                </span>
+                            </div>
+                        </label>
+
+                        <div>
+                            <label for="mp-msi-max" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Plazo Máximo Permitido
+                            </label>
+                            <select
+                                id="mp-msi-max"
+                                v-model="form.settings.mp_msi_max_installments"
+                                :disabled="!(form.settings.mp_msi_enabled === '1' || form.settings.mp_msi_enabled === true)"
+                                class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary disabled:opacity-50"
+                            >
+                                <option value="3">Hasta 3 Meses Sin Intereses</option>
+                                <option value="6">Hasta 6 Meses Sin Intereses</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TAB 5: FILOSOFÍA 2026 -->
                 <div v-show="activeTab === 'philosophy'" class="bg-white rounded-base border border-gray-200 p-6 shadow-sm space-y-5">
                     <h2 class="text-base font-bold text-dark border-b pb-2">Filosofía Corporativa</h2>
 
@@ -792,6 +882,98 @@ const previewWebPrice = () => {
                     >
                         Ir al Sincronizador de Artículos &rarr;
                     </Link>
+                </div>
+            </div>
+
+            <!-- INTEGRACIÓN MERCADO PAGO OAUTH (MODELO MARKETPLACE) -->
+            <div v-show="activeTab === 'payments'" class="bg-white rounded-base border border-gray-200 p-4 sm:p-6 shadow-sm space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+                    <div class="min-w-0">
+                        <h2 class="text-base font-bold text-dark">Conexión con Mercado Pago (OAuth Marketplace)</h2>
+                        <p class="text-xs text-gray-500">
+                            Autoriza la cuenta cobradora de JC Autopartes con 1 clic para procesar Checkout Pro y webhooks de forma segura con renovación automática de tokens.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                        <span
+                            :class="mercadopagoStatus.sandbox ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ mercadopagoStatus.sandbox ? 'Modo Sandbox (Pruebas)' : 'Modo Producción' }}
+                        </span>
+                        <span
+                            :class="mercadopagoStatus.connected ? 'bg-emerald-100 text-emerald-800' : (mercadopagoStatus.has_env_token ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-700')"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ mercadopagoStatus.connected ? 'Cuenta Conectada (OAuth)' : (mercadopagoStatus.has_env_token ? 'Token Servidor Activo' : 'Modo Simulación') }}
+                        </span>
+                    </div>
+                </div>
+
+                <div
+                    v-if="!mercadopagoStatus.has_credentials"
+                    class="rounded-base bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 space-y-1 break-words"
+                >
+                    <p>
+                        Las credenciales de aplicación Marketplace de Mercado Pago (<code class="font-mono break-all">MERCADOPAGO_CLIENT_ID</code> y <code class="font-mono break-all">MERCADOPAGO_CLIENT_SECRET</code>) aún no están configuradas en el servidor.
+                    </p>
+                </div>
+
+                <div
+                    v-else-if="mercadopagoStatus.connected"
+                    class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs bg-emerald-50/50 border border-emerald-200 rounded-base p-4"
+                >
+                    <div>
+                        <span class="block text-emerald-700 font-bold uppercase text-[10px]">Cuenta Vendedora MP</span>
+                        <span class="font-mono font-bold text-dark">ID {{ mercadopagoStatus.user_id || 'Vinculado' }}</span>
+                    </div>
+                    <div>
+                        <span class="block text-emerald-700 font-bold uppercase text-[10px]">Vigencia Token</span>
+                        <span class="font-bold text-dark">{{ mercadopagoStatus.expires_at_formatted || 'Renovable' }}</span>
+                    </div>
+                    <div>
+                        <span class="block text-emerald-700 font-bold uppercase text-[10px]">Estado OAuth</span>
+                        <span class="font-bold text-emerald-800">
+                            {{ mercadopagoStatus.is_expired ? 'Se renovará automáticamente al cobrar' : 'Activo (renovación automática)' }}
+                        </span>
+                    </div>
+                </div>
+
+                <div
+                    v-else
+                    class="rounded-base bg-gray-50 border border-gray-200 p-4 text-xs text-gray-600"
+                >
+                    Haz clic en <strong>Conectar con Mercado Pago</strong> e inicia sesión con la cuenta donde recibirás los pagos de la tienda en línea.
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] bg-surface border border-border rounded-base p-3.5">
+                    <div>
+                        <span class="block font-bold text-gray-500 uppercase">Redirect URI (OAuth)</span>
+                        <code class="font-mono text-dark break-all">{{ mercadopagoStatus.redirect_uri }}</code>
+                    </div>
+                    <div>
+                        <span class="block font-bold text-gray-500 uppercase">Webhook URL Centralizado</span>
+                        <code class="font-mono text-dark break-all">{{ mercadopagoStatus.webhook_url }}</code>
+                    </div>
+                </div>
+
+                <div v-if="mercadopagoStatus.has_credentials" class="flex flex-wrap items-center gap-3 pt-1">
+                    <a
+                        :href="route('admin.mercadopago.connect')"
+                        class="px-5 py-2.5 bg-[#009EE3] hover:bg-[#0081BA] text-white font-black text-xs uppercase tracking-wider rounded-base shadow-sm transition inline-flex items-center gap-2"
+                    >
+                        <span>{{ mercadopagoStatus.connected ? 'Reconectar / Cambiar Cuenta MP' : 'Conectar con Mercado Pago' }}</span>
+                        <span>&rarr;</span>
+                    </a>
+
+                    <button
+                        v-if="mercadopagoStatus.connected"
+                        type="button"
+                        @click="disconnectMercadoPago"
+                        class="px-4 py-2.5 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-base transition cursor-pointer"
+                    >
+                        Desvincular Cuenta MP
+                    </button>
                 </div>
             </div>
         </div>

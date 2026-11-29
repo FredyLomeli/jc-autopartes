@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\FaqController;
 use App\Http\Controllers\Admin\MercadoLibreAuthController;
 use App\Http\Controllers\Admin\MercadoLibreSyncController;
+use App\Http\Controllers\Admin\MercadoPagoAuthController;
 use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PlaceholderModuleController;
 use App\Http\Controllers\Admin\ProductController;
@@ -131,6 +132,13 @@ Route::prefix('admin')
             Route::post('/sincronizar-lote', [MercadoLibreSyncController::class, 'processChunk'])->name('sync-chunk');
             Route::get('/reporte', [MercadoLibreSyncController::class, 'report'])->name('sync-report');
             Route::post('/reiniciar-reporte', [MercadoLibreSyncController::class, 'reset'])->name('sync-reset');
+        });
+
+        // Integración con Mercado Pago OAuth (/admin/mercadopago)
+        Route::prefix('mercadopago')->name('mercadopago.')->group(function () {
+            Route::get('/conectar', [MercadoPagoAuthController::class, 'redirect'])->name('connect');
+            Route::get('/callback', [MercadoPagoAuthController::class, 'callback'])->name('callback');
+            Route::delete('/desconectar', [MercadoPagoAuthController::class, 'disconnect'])->name('disconnect');
         });
     });
 

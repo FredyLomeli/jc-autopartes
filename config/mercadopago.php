@@ -17,6 +17,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | OAuth Marketplace (Vinculación de Cuenta Vendedora sin Compartir Llaves)
+    |--------------------------------------------------------------------------
+    */
+
+    'client_id' => env('MERCADOPAGO_CLIENT_ID', ''),
+    'client_secret' => env('MERCADOPAGO_CLIENT_SECRET', ''),
+    'redirect_uri' => env('MERCADOPAGO_REDIRECT_URI', ''),
+    'auth_base_url' => env('MERCADOPAGO_AUTH_BASE_URL', 'https://auth.mercadopago.com.mx'),
+    'default_max_installments' => (int) env('MERCADOPAGO_MAX_INSTALLMENTS', 6),
+
+    /*
+    |--------------------------------------------------------------------------
     | Modo Sandbox / Simulación
     |--------------------------------------------------------------------------
     |

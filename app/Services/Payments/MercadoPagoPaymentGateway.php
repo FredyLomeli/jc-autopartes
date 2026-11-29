@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Contracts\PaymentGateway;
+use App\Services\CompanySettingService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -10,7 +11,7 @@ use Throwable;
 
 class MercadoPagoPaymentGateway implements PaymentGateway
 {
-    private string $accessToken;
+    private ?string $explicitAccessToken;
     private string $webhookSecret;
     private string $baseUrl;
     private bool $sandbox;
@@ -21,10 +22,49 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         ?string $baseUrl = null,
         ?bool $sandbox = null
     ) {
-        $this->accessToken = $accessToken ?? (string) config('mercadopago.access_token', '');
+        $this->explicitAccessToken = $accessToken;
         $this->webhookSecret = $webhookSecret ?? (string) config('mercadopago.webhook_secret', '');
         $this->baseUrl = rtrim($baseUrl ?? (string) config('mercadopago.base_url', 'https://api.mercadopago.com'), '/');
         $this->sandbox = $sandbox ?? (bool) config('mercadopago.sandbox', true);
+    }
+
+    /**
+     * Resuelve el Access Token vigente priorizando OAuth conectado en DB y respaldando con `.env`.
+     */
+    private function resolveAccessToken(): string
+    {
+        if ($this->explicitAccessToken !== null) {
+            return $this->explicitAccessToken;
+        }
+
+        try {
+            $oauthToken = app(MercadoPagoOAuthService::class)->getValidAccessToken();
+            if (! empty($oauthToken)) {
+                return $oauthToken;
+            }
+        } catch (Throwable $e) {
+            Log::warning('No se pudo leer token OAuth de Mercado Pago; usando respaldo de configuración.', [
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return (string) config('mercadopago.access_token', '');
+    }
+
+    /**
+     * @return array{enabled: bool, max_installments: int, selected_plan_months: int}
+     */
+    private function resolveMsiConfig(): array
+    {
+        try {
+            return app(CompanySettingService::class)->getMercadoPagoMsiConfig();
+        } catch (Throwable) {
+            return [
+                'enabled' => false,
+                'max_installments' => 1,
+                'selected_plan_months' => 6,
+            ];
+        }
     }
 
     /**
@@ -67,6 +107,8 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         $failureUrl = $backUrls['failure'] ?? url('/checkout/fallo');
         $pendingUrl = $backUrls['pending'] ?? url('/checkout/pendiente');
 
+        $msiConfig = $this->resolveMsiConfig();
+
         $preferencePayload = [
             'items' => $items,
             'payer' => [
@@ -84,7 +126,19 @@ class MercadoPagoPaymentGateway implements PaymentGateway
             'auto_return' => 'approved',
             'external_reference' => $orderNumber,
             'statement_descriptor' => (string) config('mercadopago.statement_descriptor', 'JC AUTOPARTES'),
+            'payment_methods' => [
+                'installments' => $msiConfig['max_installments'],
+            ],
         ];
+
+        try {
+            $notificationUrl = route('api.webhooks.mercadopago');
+            if (is_string($notificationUrl) && str_starts_with($notificationUrl, 'http')) {
+                $preferencePayload['notification_url'] = $notificationUrl;
+            }
+        } catch (Throwable) {
+            // Omitir si no hay contexto HTTP/rutas en prueba aislada
+        }
 
         if ($shippingCost > 0) {
             $preferencePayload['shipments'] = [
@@ -93,8 +147,10 @@ class MercadoPagoPaymentGateway implements PaymentGateway
             ];
         }
 
+        $accessToken = $this->resolveAccessToken();
+
         // Si no hay token configurado (entorno de pruebas o desarrollo local inicial), simular preferencia
-        if (empty($this->accessToken)) {
+        if (empty($accessToken)) {
             $mockId = 'sim_pref_' . md5($orderNumber);
 
             return [
@@ -106,7 +162,7 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         }
 
         try {
-            $response = Http::withToken($this->accessToken)
+            $response = Http::withToken($accessToken)
                 ->acceptJson()
                 ->post("{$this->baseUrl}/checkout/preferences", $preferencePayload);
 
@@ -200,9 +256,10 @@ class MercadoPagoPaymentGateway implements PaymentGateway
     public function getPaymentDetails(string|int $paymentId): array
     {
         $id = (string) $paymentId;
+        $accessToken = $this->resolveAccessToken();
 
         // Modo simulación cuando no hay token configurado
-        if (empty($this->accessToken)) {
+        if (empty($accessToken)) {
             return [
                 'id' => $id,
                 'status' => 'approved',
@@ -214,7 +271,7 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         }
 
         try {
-            $response = Http::withToken($this->accessToken)
+            $response = Http::withToken($accessToken)
                 ->acceptJson()
                 ->get("{$this->baseUrl}/v1/payments/{$id}");
 

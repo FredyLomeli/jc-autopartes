@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Services\CatalogService;
 use App\Services\CompanySettingService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use App\Services\Payments\MercadoPagoOAuthService;
 use App\Services\PriceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,15 +27,19 @@ class SettingController extends Controller
 
     private readonly MercadoLibreOAuthService $meliOAuthService;
 
+    private readonly MercadoPagoOAuthService $mpOAuthService;
+
     private readonly PriceService $priceService;
 
     public function __construct(
         protected CompanySettingService $settingService,
         ?MercadoLibreOAuthService $meliOAuthService = null,
         ?PriceService $priceService = null,
+        ?MercadoPagoOAuthService $mpOAuthService = null,
     ) {
         $this->meliOAuthService = $meliOAuthService ?? app(MercadoLibreOAuthService::class);
         $this->priceService = $priceService ?? app(PriceService::class);
+        $this->mpOAuthService = $mpOAuthService ?? app(MercadoPagoOAuthService::class);
     }
 
     /**
@@ -45,7 +50,13 @@ class SettingController extends Controller
         $settings = $this->settingService->getAll();
         $discountPct = $this->priceService->getMercadoLibreWebDiscountPercentage();
         $settings[self::ML_DISCOUNT_KEY] = (string) ($settings[self::ML_DISCOUNT_KEY] ?? $discountPct);
+
+        $msiConfig = $this->settingService->getMercadoPagoMsiConfig();
+        $settings[CompanySettingService::KEY_MP_MSI_ENABLED] = $msiConfig['enabled'] ? '1' : '0';
+        $settings[CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS] = (string) $msiConfig['selected_plan_months'];
+
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
+        $mpStatus = $this->mpOAuthService->getConnectionStatus();
 
         $mlSyncedPricingCount = Product::query()
             ->whereNotNull('mercadolibre_price')
@@ -67,6 +78,7 @@ class SettingController extends Controller
                 'connected' => (bool) ($meliStatus['connected'] ?? false),
                 'user_id' => $meliStatus['user_id'] ?? null,
             ],
+            'mercadopagoStatus' => $mpStatus,
         ]);
     }
 
@@ -79,6 +91,8 @@ class SettingController extends Controller
             'settings' => ['required', 'array'],
             'settings.*' => ['nullable'],
             'settings.' . self::ML_DISCOUNT_KEY => ['nullable', 'numeric', 'min:0', 'max:90'],
+            'settings.' . CompanySettingService::KEY_MP_MSI_ENABLED => ['nullable'],
+            'settings.' . CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS => ['nullable', 'in:3,6'],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -92,6 +106,27 @@ class SettingController extends Controller
                 'label' => 'Descuento web respecto a Mercado Libre sin IVA (%)',
             ]);
             unset($settings[self::ML_DISCOUNT_KEY]);
+        }
+
+        if (array_key_exists(CompanySettingService::KEY_MP_MSI_ENABLED, $settings)) {
+            $msiEnabled = filter_var($settings[CompanySettingService::KEY_MP_MSI_ENABLED], FILTER_VALIDATE_BOOL);
+            $this->settingService->set(CompanySettingService::KEY_MP_MSI_ENABLED, $msiEnabled ? '1' : '0', [
+                'group' => 'payments',
+                'type' => 'boolean',
+                'label' => 'Habilitar Meses Sin Intereses (MSI) en Mercado Pago',
+            ]);
+            unset($settings[CompanySettingService::KEY_MP_MSI_ENABLED]);
+        }
+
+        if (array_key_exists(CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS, $settings)) {
+            $rawMonths = (int) ($settings[CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS] ?? 6);
+            $months = in_array($rawMonths, [3, 6], true) ? $rawMonths : 6;
+            $this->settingService->set(CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS, (string) $months, [
+                'group' => 'payments',
+                'type' => 'number',
+                'label' => 'Plazo máximo de MSI en Mercado Pago (3 o 6 meses)',
+            ]);
+            unset($settings[CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS]);
         }
 
         $this->settingService->updateMany($settings);

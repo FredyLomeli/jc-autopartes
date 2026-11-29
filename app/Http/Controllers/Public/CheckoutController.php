@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Public\StoreOrderRequest;
 use App\Models\Order;
 use App\Services\CartService;
+use App\Services\CompanySettingService;
 use App\Services\OrderService;
 use App\Services\PriceService;
 use Illuminate\Contracts\View\View;
@@ -59,6 +60,7 @@ class CheckoutController extends Controller
         return view('public.checkout.index', [
             'cart' => $cart,
             'initialQuote' => $initialQuote,
+            'mpMsiConfig' => app(CompanySettingService::class)->getMercadoPagoMsiConfig(),
         ]);
     }
 

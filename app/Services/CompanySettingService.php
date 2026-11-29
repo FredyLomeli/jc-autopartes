@@ -7,6 +7,10 @@ use Illuminate\Support\Facades\Cache;
 
 class CompanySettingService
 {
+    public const KEY_MP_MSI_ENABLED = 'mp_msi_enabled';
+
+    public const KEY_MP_MSI_MAX_INSTALLMENTS = 'mp_msi_max_installments';
+
     private const CACHE_KEY = 'jc_site_settings_all';
     private const CACHE_TTL = 3600; // 1 hora en segundos
 
@@ -87,6 +91,30 @@ class CompanySettingService
         }
 
         return $url;
+    }
+
+    /**
+     * Obtiene la configuración activa de Meses Sin Intereses (MSI) para Mercado Pago.
+     *
+     * @return array{enabled: bool, max_installments: int, selected_plan_months: int}
+     */
+    public function getMercadoPagoMsiConfig(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $enabled = filter_var($all[self::KEY_MP_MSI_ENABLED] ?? '0', FILTER_VALIDATE_BOOL);
+        $rawMax = (int) ($all[self::KEY_MP_MSI_MAX_INSTALLMENTS] ?? config('mercadopago.default_max_installments', 6));
+        $selectedMonths = in_array($rawMax, [3, 6], true) ? $rawMax : 6;
+
+        return [
+            'enabled' => $enabled,
+            'max_installments' => $enabled ? $selectedMonths : 1,
+            'selected_plan_months' => $selectedMonths,
+        ];
     }
 
     /**

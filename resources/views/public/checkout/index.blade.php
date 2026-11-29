@@ -1019,7 +1019,11 @@
                                 </div>
                                 <div>
                                     <strong class="block text-sm font-black text-dark">Mercado Pago Checkout Pro</strong>
-                                    <span class="block text-xs text-gray-600">Tarjetas de crédito/débito, SPEI o efectivo en OXXO.</span>
+                                    @if(!empty($mpMsiConfig['enabled']))
+                                        <span class="block text-xs text-gray-600">Tarjetas de crédito (hasta {{ $mpMsiConfig['selected_plan_months'] ?? 6 }} MSI), débito, SPEI o efectivo en OXXO.</span>
+                                    @else
+                                        <span class="block text-xs text-gray-600">Tarjetas de crédito/débito, SPEI o efectivo en OXXO.</span>
+                                    @endif
                                 </div>
                             </div>
                             <span class="text-[11px] font-black text-[#009EE3] bg-white px-2.5 py-1 rounded border border-[#009EE3]/30 shrink-0">Seguro</span>
