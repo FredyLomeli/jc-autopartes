@@ -231,6 +231,7 @@ class AdminOrderService
             'is_cash_on_pickup' => $order->isCashOnPickup(),
             'can_confirm_cash_payment' => $order->isCashOnPickup() && $order->isPendingPayment() && ! $order->isCancelled(),
             'mercadopago_preference_id' => $order->mercadopago_preference_id,
+            'mercadopago_merchant_order_id' => $order->mercadopago_merchant_order_id,
             'mercadopago_payment_id' => $order->mercadopago_payment_id,
             'mercadopago_payment_type' => $order->mercadopago_payment_type,
             'paid_at_formatted' => $order->paid_at ? $order->paid_at->format('d/m/Y H:i') : null,

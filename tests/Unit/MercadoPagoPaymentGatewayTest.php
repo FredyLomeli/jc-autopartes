@@ -43,16 +43,18 @@ class MercadoPagoPaymentGatewayTest extends TestCase
         $this->assertArrayHasKey('init_point', $preference);
         $this->assertArrayHasKey('sandbox_init_point', $preference);
         $this->assertSame('JC-2026-00042', $preference['external_reference']);
-        $this->assertStringContainsString('sim_pref_', $preference['id']);
+        $this->assertStringContainsString('sim_ord_', $preference['id']);
     }
 
     public function test_create_checkout_preference_with_mocked_http_api(): void
     {
         Http::fake([
-            'https://api.mercadopago.com/checkout/preferences' => Http::response([
-                'id' => '123456789-abcdef',
-                'init_point' => 'https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id=123456789-abcdef',
-                'sandbox_init_point' => 'https://sandbox.mercadopago.com.mx/checkout/v1/redirect?pref_id=123456789-abcdef',
+            'https://api.mercadopago.com/v1/orders' => Http::response([
+                'id' => 'ORD01TEST123456',
+                'type' => 'online',
+                'processing_mode' => 'manual',
+                'status' => 'created',
+                'checkout_url' => 'https://www.mercadopago.com.mx/checkout/v1/redirect?order_id=ORD01TEST123456',
             ], 201),
         ]);
 
@@ -76,23 +78,33 @@ class MercadoPagoPaymentGatewayTest extends TestCase
                 ],
             ],
             'shipping_cost' => 250.0,
+            'back_urls' => [
+                'success' => 'https://jc-autopartes-tepa.com/checkout/exito',
+                'failure' => 'https://jc-autopartes-tepa.com/checkout/fallo',
+                'pending' => 'https://jc-autopartes-tepa.com/checkout/pendiente',
+            ],
         ];
 
         $preference = $gateway->createCheckoutPreference($orderPayload);
 
-        $this->assertSame('123456789-abcdef', $preference['id']);
+        $this->assertSame('ORD01TEST123456', $preference['id']);
         $this->assertSame('JC-2026-00099', $preference['external_reference']);
-        $this->assertStringContainsString('pref_id=123456789-abcdef', $preference['init_point']);
+        $this->assertStringContainsString('order_id=ORD01TEST123456', $preference['init_point']);
 
         Http::assertSent(function ($request) {
             $data = $request->data();
 
-            return $request->url() === 'https://api.mercadopago.com/checkout/preferences'
-                && $data['external_reference'] === 'JC-2026-00099'
-                && $data['payer']['name'] === 'Pedro Ramírez'
-                && count($data['items']) === 1
-                && $data['items'][0]['unit_price'] === 2200.0
-                && $data['shipments']['cost'] === 250.0;
+            return $request->url() === 'https://api.mercadopago.com/v1/orders'
+                && $request->hasHeader('X-Idempotency-Key')
+                && ($data['type'] ?? null) === 'online'
+                && ($data['processing_mode'] ?? null) === 'manual'
+                && ($data['external_reference'] ?? null) === 'JC-2026-00099'
+                && ($data['total_amount'] ?? null) === '2450.00'
+                && ($data['payer']['email'] ?? null) === 'pedro@ejemplo.com'
+                && count($data['items']) === 2
+                && ($data['items'][0]['unit_price'] ?? null) === '2200.00'
+                && ($data['items'][1]['unit_price'] ?? null) === '250.00'
+                && ($data['config']['online']['auto_return'] ?? null) === 'approved';
         });
     }
 

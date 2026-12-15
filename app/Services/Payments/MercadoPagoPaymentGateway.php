@@ -6,6 +6,7 @@ use App\Contracts\PaymentGateway;
 use App\Services\CompanySettingService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -68,7 +69,7 @@ class MercadoPagoPaymentGateway implements PaymentGateway
     }
 
     /**
-     * Crea una preferencia de Checkout Pro en Mercado Pago.
+     * Crea una orden de Checkout Pro usando la moderna Orders API (`POST /v1/orders`).
      *
      * @param  array<string, mixed>  $orderPayload
      * @return array{
@@ -81,26 +82,35 @@ class MercadoPagoPaymentGateway implements PaymentGateway
     public function createCheckoutPreference(array $orderPayload): array
     {
         $orderNumber = (string) ($orderPayload['order_number'] ?? 'JC-' . time());
-        $customerName = (string) ($orderPayload['customer_name'] ?? 'Cliente JC Autopartes');
         $customerEmail = (string) ($orderPayload['customer_email'] ?? 'cliente@jcautopartes.mx');
-        $customerPhone = (string) ($orderPayload['customer_phone'] ?? '');
 
         $rawItems = (array) ($orderPayload['items'] ?? []);
         $items = [];
+        $computedTotal = 0.0;
 
         foreach ($rawItems as $item) {
+            $quantity = max(1, (int) ($item['quantity'] ?? 1));
+            $unitPrice = round((float) ($item['unit_price'] ?? 0.0), 2);
+            $computedTotal += $unitPrice * $quantity;
+
             $items[] = [
-                'id' => (string) ($item['product_id'] ?? $item['id'] ?? 'ITEM'),
-                'title' => (string) ($item['title'] ?? 'Refacción automotriz'),
-                'description' => (string) ($item['sku'] ?? 'JC Autopartes'),
-                'picture_url' => ! empty($item['photo_url']) ? (string) $item['photo_url'] : null,
-                'quantity' => max(1, (int) ($item['quantity'] ?? 1)),
-                'currency_id' => 'MXN',
-                'unit_price' => round((float) ($item['unit_price'] ?? 0.0), 2),
+                'title' => mb_substr((string) ($item['title'] ?? 'Refacción automotriz'), 0, 250),
+                'description' => mb_substr((string) ($item['sku'] ?? 'JC Autopartes'), 0, 250),
+                'quantity' => $quantity,
+                'unit_price' => number_format($unitPrice, 2, '.', ''),
             ];
         }
 
         $shippingCost = round((float) ($orderPayload['shipping_cost'] ?? 0.0), 2);
+        if ($shippingCost > 0) {
+            $computedTotal += $shippingCost;
+            $items[] = [
+                'title' => 'Envío / Paquetería',
+                'description' => 'Servicio de envío',
+                'quantity' => 1,
+                'unit_price' => number_format($shippingCost, 2, '.', ''),
+            ];
+        }
 
         $backUrls = (array) ($orderPayload['back_urls'] ?? []);
         $successUrl = $backUrls['success'] ?? url('/checkout/exito');
@@ -109,83 +119,72 @@ class MercadoPagoPaymentGateway implements PaymentGateway
 
         $msiConfig = $this->resolveMsiConfig();
 
-        $preferencePayload = [
+        $orderBody = [
+            'type' => 'online',
+            'processing_mode' => 'manual',
+            'total_amount' => number_format(round($computedTotal, 2), 2, '.', ''),
+            'external_reference' => $orderNumber,
+            'description' => "Pedido {$orderNumber} - JC Autopartes",
             'items' => $items,
             'payer' => [
-                'name' => $customerName,
                 'email' => $customerEmail,
-                'phone' => [
-                    'number' => $customerPhone,
+            ],
+            'config' => [
+                'online' => [
+                    'success_url' => $successUrl,
+                    'failure_url' => $failureUrl,
+                    'pending_url' => $pendingUrl,
+                    'auto_return' => 'approved',
                 ],
-            ],
-            'back_urls' => [
-                'success' => $successUrl,
-                'failure' => $failureUrl,
-                'pending' => $pendingUrl,
-            ],
-            'auto_return' => 'approved',
-            'external_reference' => $orderNumber,
-            'statement_descriptor' => (string) config('mercadopago.statement_descriptor', 'JC AUTOPARTES'),
-            'payment_methods' => [
-                'installments' => $msiConfig['max_installments'],
+                'payment_method' => [
+                    'max_installments' => $msiConfig['max_installments'],
+                ],
             ],
         ];
 
-        try {
-            $notificationUrl = route('api.webhooks.mercadopago');
-            if (is_string($notificationUrl) && str_starts_with($notificationUrl, 'http')) {
-                $preferencePayload['notification_url'] = $notificationUrl;
-            }
-        } catch (Throwable) {
-            // Omitir si no hay contexto HTTP/rutas en prueba aislada
-        }
-
-        if ($shippingCost > 0) {
-            $preferencePayload['shipments'] = [
-                'cost' => $shippingCost,
-                'mode' => 'not_specified',
-            ];
-        }
-
         $accessToken = $this->resolveAccessToken();
 
-        // Si no hay token configurado (entorno de pruebas o desarrollo local inicial), simular preferencia
+        // Si no hay token configurado (entorno de pruebas o desarrollo local inicial), simular orden
         if (empty($accessToken)) {
-            $mockId = 'sim_pref_' . md5($orderNumber);
+            $mockId = 'sim_ord_' . md5($orderNumber);
 
             return [
                 'id' => $mockId,
-                'init_point' => "https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id={$mockId}",
-                'sandbox_init_point' => "https://sandbox.mercadopago.com.mx/checkout/v1/redirect?pref_id={$mockId}",
+                'init_point' => "https://www.mercadopago.com.mx/checkout/v1/redirect?order_id={$mockId}",
+                'sandbox_init_point' => "https://sandbox.mercadopago.com.mx/checkout/v1/redirect?order_id={$mockId}",
                 'external_reference' => $orderNumber,
             ];
         }
 
         try {
             $response = Http::withToken($accessToken)
+                ->withHeaders([
+                    'X-Idempotency-Key' => (string) Str::uuid(),
+                ])
                 ->acceptJson()
-                ->post("{$this->baseUrl}/checkout/preferences", $preferencePayload);
+                ->post("{$this->baseUrl}/v1/orders", $orderBody);
 
             if ($response->successful()) {
-                $data = $response->json();
+                $data = (array) $response->json();
+                $checkoutUrl = (string) ($data['checkout_url'] ?? $data['init_point'] ?? '');
 
                 return [
-                    'id' => (string) $data['id'],
-                    'init_point' => (string) ($data['init_point'] ?? ''),
-                    'sandbox_init_point' => (string) ($data['sandbox_init_point'] ?? $data['init_point'] ?? ''),
+                    'id' => (string) ($data['id'] ?? ''),
+                    'init_point' => $checkoutUrl,
+                    'sandbox_init_point' => $checkoutUrl,
                     'external_reference' => $orderNumber,
                 ];
             }
 
-            Log::error('Error al crear preferencia en Mercado Pago API', [
+            Log::error('Error al crear orden en Mercado Pago Orders API', [
                 'status' => $response->status(),
                 'response' => $response->body(),
-                'payload' => $preferencePayload,
+                'payload' => $orderBody,
             ]);
 
-            throw new RuntimeException("Error en Mercado Pago ({$response->status()}): {$response->body()}");
+            throw new RuntimeException("Error en Mercado Pago Orders API ({$response->status()}): {$response->body()}");
         } catch (Throwable $e) {
-            Log::error("Excepción al conectar con Mercado Pago Checkout Pro: {$e->getMessage()}", [
+            Log::error("Excepción al conectar con Mercado Pago Orders API: {$e->getMessage()}", [
                 'order' => $orderNumber,
             ]);
 
@@ -246,6 +245,55 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         $computed = hash_hmac('sha256', $manifest, $this->webhookSecret);
 
         return hash_equals($computed, $v1);
+    }
+
+    /**
+     * Consulta el estado y transacciones de una orden en Mercado Pago Orders API (`GET /v1/orders/{id}`).
+     *
+     * @return array<string, mixed>
+     */
+    public function getOrderDetails(string $orderId): array
+    {
+        $accessToken = $this->resolveAccessToken();
+
+        if (empty($accessToken)) {
+            return [
+                'id' => $orderId,
+                'status' => 'processed',
+                'status_detail' => 'accredited',
+                'external_reference' => null,
+                'transactions' => [
+                    'payments' => [
+                        [
+                            'id' => 'sim_pay_' . $orderId,
+                            'status' => 'processed',
+                            'payment_method' => ['type' => 'credit_card', 'installments' => 1],
+                        ],
+                    ],
+                ],
+            ];
+        }
+
+        try {
+            $response = Http::withToken($accessToken)
+                ->acceptJson()
+                ->get("{$this->baseUrl}/v1/orders/{$orderId}");
+
+            if ($response->successful()) {
+                return (array) $response->json();
+            }
+
+            Log::error("Error al consultar orden {$orderId} en Mercado Pago Orders API", [
+                'status' => $response->status(),
+                'response' => $response->body(),
+            ]);
+
+            throw new RuntimeException("Error consultando orden en Mercado Pago ({$response->status()}): {$response->body()}");
+        } catch (Throwable $e) {
+            Log::error("Excepción consultando orden {$orderId}: {$e->getMessage()}");
+
+            throw $e;
+        }
     }
 
     /**

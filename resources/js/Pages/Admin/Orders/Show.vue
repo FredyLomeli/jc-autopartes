@@ -415,9 +415,9 @@ const getOrderStatusBadgeClass = (status) => {
                             </dd>
                         </div>
                         <div>
-                            <dt class="font-bold text-gray-500 uppercase">ID de Preferencia Checkout</dt>
-                            <dd class="font-mono text-xs text-gray-600 mt-0.5 truncate" :title="order.mercadopago_preference_id">
-                                {{ order.mercadopago_preference_id || 'N/A' }}
+                            <dt class="font-bold text-gray-500 uppercase">ID de Orden / Sesión Checkout</dt>
+                            <dd class="font-mono text-xs text-gray-600 mt-0.5 truncate" :title="order.mercadopago_merchant_order_id || order.mercadopago_preference_id">
+                                {{ order.mercadopago_merchant_order_id || order.mercadopago_preference_id || 'N/A' }}
                             </dd>
                         </div>
                     </dl>

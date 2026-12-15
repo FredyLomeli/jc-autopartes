@@ -180,8 +180,11 @@ class CheckoutController extends Controller
                 $order->toPaymentPayload()
             );
 
-            // 3. Vincular la preferencia generada con la orden
+            // 3. Vincular la orden/sesión generada con el pedido
             $order->mercadopago_preference_id = $preference['id'];
+            if (str_starts_with((string) $preference['id'], 'ORD')) {
+                $order->mercadopago_merchant_order_id = $preference['id'];
+            }
             if ($order->exists) {
                 try {
                     $order->save();
@@ -239,14 +242,40 @@ class CheckoutController extends Controller
             return redirect()->route('home');
         }
 
-        // Si Mercado Pago adjunta payment_id en la redirección, registrarlo si no está presente
+        // Si Mercado Pago adjunta payment_id u order_id en la redirección, registrar y verificar por Orders API si aplica
         $paymentId = $request->query('payment_id') ?? $request->query('collection_id');
-        if ($paymentId && empty($order->mercadopago_payment_id)) {
+        $mpOrderId = $request->query('order_id') ?? $request->query('merchant_order_id') ?? $order->mercadopago_merchant_order_id;
+
+        if (($paymentId || $mpOrderId) && empty($order->mercadopago_payment_id)) {
             $order->update([
-                'mercadopago_payment_id' => (string) $paymentId,
+                'mercadopago_payment_id' => $paymentId ? (string) $paymentId : null,
                 'mercadopago_payment_type' => $request->query('payment_type'),
-                'mercadopago_merchant_order_id' => $request->query('merchant_order_id'),
+                'mercadopago_merchant_order_id' => $mpOrderId ? (string) $mpOrderId : $order->mercadopago_merchant_order_id,
             ]);
+        }
+
+        if (! $order->isPaid() && ! $order->isCashOnPickup() && $mpOrderId && method_exists($this->paymentGateway, 'getOrderDetails')) {
+            try {
+                /** @var array<string, mixed> $mpOrder */
+                $mpOrder = $this->paymentGateway->getOrderDetails((string) $mpOrderId);
+                $mpStatus = strtolower((string) ($mpOrder['status'] ?? ''));
+                $firstPayment = (array) ($mpOrder['transactions']['payments'][0] ?? []);
+                $txStatus = strtolower((string) ($firstPayment['status'] ?? ''));
+
+                if ($mpStatus === 'processed' || in_array($txStatus, ['processed', 'approved'], true)) {
+                    $order = $this->orderService->markOrderAsPaid($order, [
+                        'payment_id' => (string) ($firstPayment['id'] ?? $paymentId ?? $mpOrderId),
+                        'payment_type' => (string) ($firstPayment['payment_method']['type'] ?? $request->query('payment_type') ?? 'mercadopago'),
+                        'merchant_order_id' => (string) ($mpOrder['id'] ?? $mpOrderId),
+                    ]);
+                }
+            } catch (Throwable $e) {
+                Log::warning('No se pudo verificar estado de orden MP en callback de éxito', [
+                    'order_number' => $order->order_number,
+                    'mp_order_id' => $mpOrderId,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         // Limpiar carrito de compras al confirmar pago
