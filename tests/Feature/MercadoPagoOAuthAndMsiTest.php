@@ -278,7 +278,17 @@ class MercadoPagoOAuthAndMsiTest extends TestCase
             ], 200),
         ]);
 
-        $this->postJson('/api/webhooks/mercadopago', [
+        $secret = 'test_wh_secret_orders';
+        config()->set('mercadopago.webhook_secret', $secret);
+        $ts = '1700000000';
+        $requestId = 'req-ord-webhook-777';
+        $manifest = "id:ord01testwebhook777;request-id:{$requestId};ts:{$ts};";
+        $v1 = hash_hmac('sha256', $manifest, $secret);
+
+        $this->withHeaders([
+            'x-signature' => "ts={$ts},v1={$v1}",
+            'x-request-id' => $requestId,
+        ])->postJson('/api/webhooks/mercadopago', [
             'id' => 'wh_evt_1',
             'live_mode' => false,
             'type' => 'order',

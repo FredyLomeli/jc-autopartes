@@ -137,6 +137,15 @@ class MercadoPagoPaymentGatewayTest extends TestCase
         ];
 
         $this->assertFalse($gateway->verifyWebhookSignature($invalidHeaders, $rawBody));
+
+        // ID alfanumérico de Orders API (ORDTST...) firmado en minúsculas según especificación oficial MP
+        $orderId = 'ORDTST01M9VX9XPAW4HC01H8JJ7RK265';
+        $orderManifest = 'id:' . strtolower($orderId) . ";request-id:{$requestId};ts:{$ts};";
+        $orderSig = hash_hmac('sha256', $orderManifest, $secret);
+        $this->assertTrue($gateway->verifyWebhookSignature(
+            ['x-signature' => ["ts={$ts},v1={$orderSig}"], 'x-request-id' => [$requestId]],
+            json_encode(['type' => 'order', 'data' => ['id' => $orderId]])
+        ));
     }
 
     public function test_get_payment_details_with_mocked_http(): void

@@ -61,6 +61,8 @@ const getPaymentBadgeClass = (status) => {
             return 'bg-amber-100 text-amber-800 border-amber-200';
         case 'failed':
             return 'bg-red-100 text-red-800 border-red-200';
+        case 'partially_refunded':
+            return 'bg-orange-100 text-orange-800 border-orange-200';
         case 'refunded':
             return 'bg-purple-100 text-purple-800 border-purple-200';
         default:
@@ -162,6 +164,7 @@ const getOrderStatusBadgeClass = (status) => {
                         <option value="paid">Pagados</option>
                         <option value="pending_payment">Pendiente de pago</option>
                         <option value="failed">Fallidos / Rechazados</option>
+                        <option value="partially_refunded">Reembolso parcial</option>
                         <option value="refunded">Reembolsados</option>
                     </select>
                 </div>

@@ -149,7 +149,13 @@ class AdminOrderService
     {
         if ($order->exists && ! $order->relationLoaded('items')) {
             try {
-                $order->loadMissing(['items.product.primaryPhoto']);
+                $order->loadMissing(['items.product.primaryPhoto', 'refunds.processedBy']);
+            } catch (Throwable) {
+                // Offline / testing
+            }
+        } elseif ($order->exists && ! $order->relationLoaded('refunds')) {
+            try {
+                $order->loadMissing(['refunds.processedBy']);
             } catch (Throwable) {
                 // Offline / testing
             }
@@ -230,6 +236,24 @@ class AdminOrderService
             'payment_gateway_label' => $order->paymentGatewayLabel(),
             'is_cash_on_pickup' => $order->isCashOnPickup(),
             'can_confirm_cash_payment' => $order->isCashOnPickup() && $order->isPendingPayment() && ! $order->isCancelled(),
+            'refunded_amount' => $order->refundedAmount(),
+            'formatted_refunded_amount' => $this->priceService->format($order->refundedAmount()),
+            'refundable_remaining' => $order->refundableRemaining(),
+            'formatted_refundable_remaining' => $this->priceService->format($order->refundableRemaining()),
+            'can_refund' => $order->canBeRefunded(),
+            'can_restock_on_refund' => $order->canRestockOnRefund(),
+            'refunds' => $order->relationLoaded('refunds') ? $order->refunds->map(fn ($refund) => [
+                'id' => $refund->id,
+                'amount' => $refund->amount,
+                'formatted_amount' => $this->priceService->format($refund->amount),
+                'is_partial' => $refund->is_partial,
+                'restock_items' => $refund->restock_items,
+                'reason' => $refund->reason,
+                'gateway' => $refund->gateway,
+                'gateway_refund_id' => $refund->gateway_refund_id,
+                'processed_by' => $refund->relationLoaded('processedBy') ? $refund->processedBy?->name : null,
+                'created_at_formatted' => $refund->created_at ? $refund->created_at->format('d/m/Y H:i') : null,
+            ])->all() : [],
             'mercadopago_preference_id' => $order->mercadopago_preference_id,
             'mercadopago_merchant_order_id' => $order->mercadopago_merchant_order_id,
             'mercadopago_payment_id' => $order->mercadopago_payment_id,
@@ -297,6 +321,19 @@ class AdminOrderService
     public function confirmCashPickupPayment(Order $order): Order
     {
         return $this->orderService->markCashPickupAsPaid($order);
+    }
+
+    /**
+     * Procesa una devolución o reembolso total/parcial para un pedido pagado.
+     */
+    public function refundOrder(
+        Order $order,
+        float $amount,
+        string $reason,
+        bool $restockItems = false,
+        ?int $adminUserId = null,
+    ): Order {
+        return $this->orderService->refundOrder($order, $amount, $reason, $restockItems, $adminUserId);
     }
 
     /**

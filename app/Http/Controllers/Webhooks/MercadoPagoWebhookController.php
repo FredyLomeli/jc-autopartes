@@ -77,7 +77,13 @@ class MercadoPagoWebhookController extends Controller
                 $firstPayment = (array) ($orderDetails['transactions']['payments'][0] ?? []);
                 $txStatus = strtolower((string) ($firstPayment['status'] ?? ''));
 
-                if ($orderNumber && ($mpOrderStatus === 'processed' || in_array($txStatus, ['processed', 'approved'], true))) {
+                if ($orderNumber && ($mpOrderStatus === 'refunded' || strtolower((string) ($orderDetails['status_detail'] ?? '')) === 'partially_refunded')) {
+                    $this->syncExternalRefundByNumber(
+                        (string) $orderNumber,
+                        $mpOrderStatus === 'refunded',
+                        (string) ($orderDetails['id'] ?? $dataId)
+                    );
+                } elseif ($orderNumber && ($mpOrderStatus === 'processed' || in_array($txStatus, ['processed', 'approved'], true))) {
                     $this->creditOrderByNumber((string) $orderNumber, [
                         'payment_id' => (string) ($firstPayment['id'] ?? $dataId),
                         'payment_type' => (string) ($firstPayment['payment_method']['type'] ?? 'mercadopago'),
@@ -138,6 +144,34 @@ class MercadoPagoWebhookController extends Controller
             }
         } catch (Throwable $dbEx) {
             Log::warning('No se pudo consultar orden en base de datos durante webhook', [
+                'error' => $dbEx->getMessage(),
+            ]);
+        }
+    }
+
+    private function syncExternalRefundByNumber(string $orderNumber, bool $isFullRefund, string $mpOrderId): void
+    {
+        try {
+            $order = Order::query()->where('order_number', $orderNumber)->first();
+            if (! $order || $order->isRefunded()) {
+                return;
+            }
+
+            $targetStatus = $isFullRefund ? Order::PAYMENT_REFUNDED : Order::PAYMENT_PARTIALLY_REFUNDED;
+            if ($order->payment_status !== $targetStatus) {
+                $metadata = $order->metadata ?? [];
+                $metadata['external_mp_refund_synced_at'] = now()->toIso8601String();
+                $order->payment_status = $targetStatus;
+                $order->metadata = $metadata;
+                $order->save();
+
+                Log::info("Estado de reembolso sincronizado desde Webhook MP para {$orderNumber}", [
+                    'mp_order_id' => $mpOrderId,
+                    'payment_status' => $targetStatus,
+                ]);
+            }
+        } catch (Throwable $dbEx) {
+            Log::warning('No se pudo sincronizar reembolso externo desde webhook', [
                 'error' => $dbEx->getMessage(),
             ]);
         }

@@ -57,6 +57,50 @@ const updateStatus = () => {
     });
 };
 
+const showRefundModal = ref(false);
+
+const refundPresets = [
+    'Devolución por garantía dentro de plazo',
+    'Pieza incompatible con el vehículo del cliente',
+    'Daño o incidencia ocurrida en paquetería',
+    'Acuerdo de reembolso parcial con el cliente',
+];
+
+const refundForm = useForm({
+    refund_type: 'full',
+    amount: props.order.refundable_remaining || 0,
+    reason: '',
+    restock_items: Boolean(props.order.can_restock_on_refund),
+});
+
+const openRefundModal = () => {
+    showRefundModal.value = !showRefundModal.value;
+    if (showRefundModal.value) {
+        refundForm.refund_type = 'full';
+        refundForm.amount = props.order.refundable_remaining || 0;
+        refundForm.restock_items = Boolean(props.order.can_restock_on_refund);
+        refundForm.clearErrors();
+    }
+};
+
+const submitRefund = () => {
+    const labelAmount = refundForm.refund_type === 'full'
+        ? props.order.formatted_refundable_remaining
+        : `$${Number(refundForm.amount || 0).toFixed(2)} MXN`;
+
+    if (!confirm(`¿Confirmar emisión de reembolso (${labelAmount}) para el pedido ${props.order.order_number}? Esta acción notificará al cliente por correo.`)) {
+        return;
+    }
+
+    refundForm.post(route('admin.orders.refund', props.order.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showRefundModal.value = false;
+            refundForm.reason = '';
+        },
+    });
+};
+
 const getPaymentBadgeClass = (status) => {
     switch (status) {
         case 'paid':
@@ -65,6 +109,8 @@ const getPaymentBadgeClass = (status) => {
             return 'bg-amber-100 text-amber-800 border-amber-200';
         case 'failed':
             return 'bg-red-100 text-red-800 border-red-200';
+        case 'partially_refunded':
+            return 'bg-orange-100 text-orange-800 border-orange-200';
         case 'refunded':
             return 'bg-purple-100 text-purple-800 border-purple-200';
         default:
@@ -125,6 +171,18 @@ const getOrderStatusBadgeClass = (status) => {
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <span>Confirmar Cobro en Efectivo</span>
+                </button>
+
+                <button
+                    v-if="order.can_refund"
+                    type="button"
+                    @click="openRefundModal"
+                    class="bg-purple-700 hover:bg-purple-800 text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+                    </svg>
+                    <span>Emitir Reembolso / Devolución</span>
                 </button>
 
                 <button
@@ -257,6 +315,131 @@ const getOrderStatusBadgeClass = (status) => {
                         class="bg-dark hover:bg-gray-800 text-white font-extrabold px-4 py-1.5 rounded-base text-xs transition-colors disabled:opacity-50"
                     >
                         {{ statusForm.processing ? 'Guardando...' : 'Confirmar Cambio de Estado' }}
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Formulario Desplegable de Devolución y Reembolso -->
+        <div v-if="showRefundModal" class="bg-white rounded-card border-2 border-purple-300 p-5 shadow-sm mb-6 space-y-4">
+            <div class="flex items-center justify-between border-b border-border pb-2">
+                <div>
+                    <h3 class="text-sm font-extrabold text-dark flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-purple-600"></span>
+                        Emitir Reembolso — Pedido {{ order.order_number }}
+                    </h3>
+                    <p class="text-xs text-gray-500 mt-0.5">
+                        {{ order.is_cash_on_pickup
+                            ? 'Se registrará la devolución en efectivo y se notificará al cliente por correo.'
+                            : 'Se ejecutará el reembolso vía Mercado Pago y se notificará al cliente por correo.' }}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    @click="showRefundModal = false"
+                    class="text-xs text-gray-400 hover:text-gray-600 font-bold cursor-pointer"
+                >
+                    ✕ Cerrar
+                </button>
+            </div>
+
+            <div v-if="refundForm.errors.refund || refundForm.errors.amount || refundForm.errors.reason" class="bg-red-50 border border-red-200 text-red-800 rounded-base p-3 text-xs space-y-1">
+                <p v-if="refundForm.errors.refund">{{ refundForm.errors.refund }}</p>
+                <p v-if="refundForm.errors.amount">{{ refundForm.errors.amount }}</p>
+                <p v-if="refundForm.errors.reason">{{ refundForm.errors.reason }}</p>
+            </div>
+
+            <form @submit.prevent="submitRefund" class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">Tipo de Reembolso</label>
+                        <select
+                            v-model="refundForm.refund_type"
+                            class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs text-dark focus:border-purple-600 focus:bg-white"
+                        >
+                            <option value="full">
+                                Reembolso Total (Saldo disponible: {{ order.formatted_refundable_remaining }})
+                            </option>
+                            <option value="partial">
+                                Reembolso Parcial (capturar monto exacto)
+                            </option>
+                        </select>
+                    </div>
+
+                    <div v-if="refundForm.refund_type === 'partial'">
+                        <label class="block text-xs font-bold uppercase text-gray-700 mb-1">
+                            Monto a Reembolsar (Máx. {{ order.formatted_refundable_remaining }})
+                        </label>
+                        <input
+                            v-model="refundForm.amount"
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            :max="order.refundable_remaining"
+                            class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs font-mono font-bold text-dark focus:border-purple-600 focus:bg-white"
+                            required
+                        />
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase text-gray-700 mb-1">
+                        Motivo de la Devolución / Reembolso <span class="text-primary">*</span>
+                    </label>
+                    <input
+                        v-model="refundForm.reason"
+                        type="text"
+                        placeholder="Describe el motivo obligatorio para historial y correo al cliente"
+                        class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-xs text-dark focus:border-purple-600 focus:bg-white"
+                        required
+                    />
+                    <div class="flex flex-wrap gap-1.5 mt-2">
+                        <button
+                            v-for="preset in refundPresets"
+                            :key="preset"
+                            type="button"
+                            @click="refundForm.reason = preset"
+                            class="px-2 py-1 rounded bg-surface hover:bg-purple-50 border border-border text-gray-700 font-semibold text-[11px] transition-colors cursor-pointer"
+                        >
+                            {{ preset }}
+                        </button>
+                    </div>
+                </div>
+
+                <label
+                    class="flex items-start gap-2.5 p-3 rounded-base border text-xs"
+                    :class="order.can_restock_on_refund ? 'bg-emerald-50/60 border-emerald-200 cursor-pointer' : 'bg-gray-50 border-border opacity-70 cursor-not-allowed'"
+                >
+                    <input
+                        v-model="refundForm.restock_items"
+                        type="checkbox"
+                        :disabled="!order.can_restock_on_refund"
+                        class="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-600"
+                    />
+                    <div>
+                        <span class="block font-extrabold text-dark">Reingresar piezas al stock disponible del almacén</span>
+                        <span class="block text-gray-600 mt-0.5">
+                            {{ order.can_restock_on_refund
+                                ? 'Marca esta casilla si las refacciones regresaron en buen estado para volver a ponerse a la venta.'
+                                : 'El inventario de este pedido ya fue restituido anteriormente (no se volverá a duplicar).' }}
+                        </span>
+                    </div>
+                </label>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button
+                        type="button"
+                        @click="showRefundModal = false"
+                        class="bg-surface hover:bg-gray-200 text-gray-700 font-bold px-3 py-1.5 rounded-base text-xs transition-colors border border-border cursor-pointer"
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="submit"
+                        :disabled="refundForm.processing"
+                        class="bg-purple-700 hover:bg-purple-800 text-white font-extrabold px-4 py-1.5 rounded-base text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                        {{ refundForm.processing ? 'Procesando reembolso...' : 'Confirmar Reembolso' }}
                     </button>
                 </div>
             </form>
@@ -421,6 +604,38 @@ const getOrderStatusBadgeClass = (status) => {
                             </dd>
                         </div>
                     </dl>
+                </div>
+
+                <!-- Historial de Reembolsos -->
+                <div v-if="order.refunds && order.refunds.length > 0" class="bg-white rounded-card border border-purple-200 p-6 shadow-sm space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                        <h2 class="text-base font-extrabold text-dark">Historial de Reembolsos</h2>
+                        <span class="text-xs font-bold text-purple-800 bg-purple-50 border border-purple-200 px-2.5 py-1 rounded-full">
+                            Reembolsado: {{ order.formatted_refunded_amount }} · Saldo: {{ order.formatted_refundable_remaining }}
+                        </span>
+                    </div>
+
+                    <ul class="divide-y divide-border text-xs">
+                        <li v-for="refund in order.refunds" :key="refund.id" class="py-3 space-y-1">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-extrabold font-mono text-sm text-purple-800">{{ refund.formatted_amount }}</span>
+                                    <span class="px-2 py-0.5 rounded bg-purple-100 text-purple-900 font-bold text-[10px]">
+                                        {{ refund.is_partial ? 'Parcial' : 'Total / Liquidación' }}
+                                    </span>
+                                    <span v-if="refund.restock_items" class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                                        Stock Reingresado
+                                    </span>
+                                </div>
+                                <span class="text-gray-400">{{ refund.created_at_formatted }}</span>
+                            </div>
+                            <p class="text-gray-700 font-medium">Motivo: {{ refund.reason }}</p>
+                            <div class="flex flex-wrap gap-3 text-[11px] text-gray-500">
+                                <span v-if="refund.gateway_refund_id">Ref. Pasarela: <code class="font-mono text-dark">{{ refund.gateway_refund_id }}</code></span>
+                                <span v-if="refund.processed_by">Autorizó: {{ refund.processed_by }}</span>
+                            </div>
+                        </li>
+                    </ul>
                 </div>
             </div>
 

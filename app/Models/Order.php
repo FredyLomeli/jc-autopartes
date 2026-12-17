@@ -13,6 +13,7 @@ class Order extends Model
     public const PAYMENT_PENDING = 'pending_payment';
     public const PAYMENT_PAID = 'paid';
     public const PAYMENT_FAILED = 'failed';
+    public const PAYMENT_PARTIALLY_REFUNDED = 'partially_refunded';
     public const PAYMENT_REFUNDED = 'refunded';
 
     public const STATUS_PENDING = 'pending';
@@ -107,14 +108,66 @@ class Order extends Model
         return $this->hasMany(OrderItem::class, 'order_id');
     }
 
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(OrderRefund::class, 'order_id')->orderByDesc('id');
+    }
+
     public function isPaid(): bool
     {
         return $this->payment_status === self::PAYMENT_PAID;
     }
 
+    public function isPartiallyRefunded(): bool
+    {
+        return $this->payment_status === self::PAYMENT_PARTIALLY_REFUNDED;
+    }
+
+    public function isRefunded(): bool
+    {
+        return $this->payment_status === self::PAYMENT_REFUNDED;
+    }
+
     public function isPendingPayment(): bool
     {
         return $this->payment_status === self::PAYMENT_PENDING;
+    }
+
+    public function refundedAmount(): float
+    {
+        if ($this->relationLoaded('refunds')) {
+            return round((float) $this->refunds->sum('amount'), 2);
+        }
+
+        if ($this->exists) {
+            try {
+                return round((float) $this->refunds()->sum('amount'), 2);
+            } catch (\Throwable) {
+                // Fallback en tests sin tabla order_refunds
+            }
+        }
+
+        return round(max(0.0, (float) ($this->metadata['refunded_amount'] ?? 0.0)), 2);
+    }
+
+    public function refundableRemaining(): float
+    {
+        if (! in_array($this->payment_status, [self::PAYMENT_PAID, self::PAYMENT_PARTIALLY_REFUNDED], true)) {
+            return 0.0;
+        }
+
+        return round(max(0.0, (float) $this->total - $this->refundedAmount()), 2);
+    }
+
+    public function canBeRefunded(): bool
+    {
+        return $this->refundableRemaining() > 0.0;
+    }
+
+    public function canRestockOnRefund(): bool
+    {
+        return empty($this->metadata['stock_restored_at'])
+            && ($this->isPaid() || $this->isPartiallyRefunded() || ! empty($this->metadata['stock_reserved']));
     }
 
     public function isCancelled(): bool
@@ -159,6 +212,7 @@ class Order extends Model
         return match ($this->payment_status) {
             self::PAYMENT_PAID => 'Pagado',
             self::PAYMENT_FAILED => 'Pago Fallido / Rechazado',
+            self::PAYMENT_PARTIALLY_REFUNDED => 'Reembolso Parcial',
             self::PAYMENT_REFUNDED => 'Reembolsado',
             default => 'Pendiente de Pago',
         };

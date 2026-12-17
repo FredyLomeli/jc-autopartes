@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Contracts\PaymentGateway;
+use App\Models\Order;
 use App\Services\CompanySettingService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -234,11 +235,11 @@ class MercadoPagoPaymentGateway implements PaymentGateway
             return false;
         }
 
-        // Obtener data.id del payload
+        // Obtener data.id del payload (Mercado Pago firma los IDs alfanuméricos en minúsculas)
         $dataId = '';
         $decoded = json_decode($rawBody, true);
         if (is_array($decoded) && isset($decoded['data']['id'])) {
-            $dataId = (string) $decoded['data']['id'];
+            $dataId = strtolower((string) $decoded['data']['id']);
         }
 
         $manifest = "id:{$dataId};request-id:{$xRequestId};ts:{$ts};";
@@ -338,5 +339,108 @@ class MercadoPagoPaymentGateway implements PaymentGateway
 
             throw $e;
         }
+    }
+
+    /**
+     * Emite un reembolso total o parcial en Mercado Pago (Orders API v1 o Payments API como respaldo).
+     *
+     * @return array{id: string, status: string, mode: string}
+     */
+    public function refundOrder(Order $order, float $amount, bool $isPartial, ?string $reason = null): array
+    {
+        $accessToken = $this->resolveAccessToken();
+
+        if (empty($accessToken)) {
+            return [
+                'id' => 'sim_ref_' . Str::lower(Str::random(12)),
+                'status' => 'refunded',
+                'mode' => 'simulated',
+            ];
+        }
+
+        $mpOrderId = trim((string) ($order->mercadopago_merchant_order_id ?: $order->mercadopago_preference_id ?: ''));
+
+        if (str_starts_with($mpOrderId, 'ORD')) {
+            $request = Http::withToken($accessToken)
+                ->withHeaders([
+                    'X-Idempotency-Key' => (string) Str::uuid(),
+                ])
+                ->acceptJson();
+
+            if ($isPartial) {
+                $txId = trim((string) $order->mercadopago_payment_id);
+                if ($txId === '') {
+                    $mpOrderDetails = $this->getOrderDetails($mpOrderId);
+                    $txId = (string) ($mpOrderDetails['transactions']['payments'][0]['id'] ?? '');
+                }
+
+                if ($txId === '') {
+                    throw new RuntimeException("No se encontró el ID de transacción de pago para emitir reembolso parcial de la orden {$mpOrderId}.");
+                }
+
+                $response = $request->post("{$this->baseUrl}/v1/orders/{$mpOrderId}/refund", [
+                    'transactions' => [
+                        [
+                            'id' => $txId,
+                            'amount' => number_format($amount, 2, '.', ''),
+                        ],
+                    ],
+                ]);
+            } else {
+                $response = $request->withBody('{}', 'application/json')
+                    ->post("{$this->baseUrl}/v1/orders/{$mpOrderId}/refund");
+            }
+
+            if ($response->successful()) {
+                $data = (array) $response->json();
+                $refundId = (string) ($data['transactions']['refunds'][0]['id'] ?? $data['id'] ?? ('ref_' . $mpOrderId));
+
+                return [
+                    'id' => $refundId,
+                    'status' => (string) ($data['status'] ?? 'refunded'),
+                    'mode' => 'orders_v1',
+                ];
+            }
+
+            Log::error("Error al reembolsar orden {$mpOrderId} en Mercado Pago Orders API", [
+                'order_number' => $order->order_number,
+                'status' => $response->status(),
+                'response' => $response->body(),
+            ]);
+
+            throw new RuntimeException("Mercado Pago rechazó el reembolso ({$response->status()}): {$response->body()}");
+        }
+
+        $paymentId = trim((string) $order->mercadopago_payment_id);
+        if ($paymentId === '') {
+            throw new RuntimeException('La orden no tiene un ID de orden ni de pago de Mercado Pago para reembolsar en línea.');
+        }
+
+        $payload = $isPartial ? ['amount' => round($amount, 2)] : new \stdClass();
+
+        $response = Http::withToken($accessToken)
+            ->withHeaders([
+                'X-Idempotency-Key' => (string) Str::uuid(),
+            ])
+            ->acceptJson()
+            ->post("{$this->baseUrl}/v1/payments/{$paymentId}/refunds", $payload);
+
+        if ($response->successful()) {
+            $data = (array) $response->json();
+
+            return [
+                'id' => (string) ($data['id'] ?? ('ref_' . $paymentId)),
+                'status' => (string) ($data['status'] ?? 'approved'),
+                'mode' => 'payments_legacy',
+            ];
+        }
+
+        Log::error("Error al reembolsar pago {$paymentId} en Mercado Pago", [
+            'order_number' => $order->order_number,
+            'status' => $response->status(),
+            'response' => $response->body(),
+        ]);
+
+        throw new RuntimeException("Mercado Pago rechazó el reembolso ({$response->status()}): {$response->body()}");
     }
 }

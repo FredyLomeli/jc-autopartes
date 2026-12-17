@@ -2,12 +2,15 @@
 
 namespace App\Services;
 
+use App\Contracts\PaymentGateway;
 use App\Exceptions\InsufficientStockException;
 use App\Mail\OrderConfirmedCustomerMail;
 use App\Mail\OrderNotificationAdminMail;
+use App\Mail\OrderRefundedCustomerMail;
 use App\Models\Coupon;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderRefund;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -198,9 +201,14 @@ class OrderService
                 }
             }
 
+            $metadata = $lockedOrder->metadata ?? [];
+            $metadata['stock_reserved'] = true;
+            unset($metadata['stock_restored_at']);
+
             $lockedOrder->payment_status = Order::PAYMENT_PAID;
             $lockedOrder->order_status = Order::STATUS_PREPARING;
             $lockedOrder->paid_at = now();
+            $lockedOrder->metadata = $metadata;
 
             if (! empty($paymentData['payment_id'])) {
                 $lockedOrder->mercadopago_payment_id = (string) $paymentData['payment_id'];
@@ -371,9 +379,9 @@ class OrderService
                 return $lockedOrder;
             }
 
-            // Si ya estaba pagada o tenía stock apartado (contra entrega), restituir existencias
+            // Si ya estaba pagada o tenía stock apartado (contra entrega) y aún no ha sido restituido, restituir existencias
             $metadata = $lockedOrder->metadata ?? [];
-            if ($lockedOrder->hasReservedStock()) {
+            if (empty($metadata['stock_restored_at']) && $lockedOrder->hasReservedStock()) {
                 foreach ($lockedOrder->items as $item) {
                     if ($item->product_id) {
                         $this->stockService->incrementStock($item->product_id, $item->quantity);
@@ -396,6 +404,132 @@ class OrderService
 
             return $lockedOrder;
         });
+    }
+
+    /**
+     * Emite un reembolso total o parcial para una orden pagada, opcionalmente restituyendo inventario
+     * y notificando por correo electrónico al cliente.
+     */
+    public function refundOrder(
+        Order|int $order,
+        float $amount,
+        string $reason,
+        bool $restockItems = false,
+        ?int $adminUserId = null,
+    ): Order {
+        $orderId = $order instanceof Order ? $order->id : (int) $order;
+        $cleanReason = trim($reason);
+
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('Debes indicar el motivo de la devolución o reembolso.');
+        }
+
+        $roundedAmount = round($amount, 2);
+        if ($roundedAmount <= 0.0) {
+            throw new InvalidArgumentException('El monto a reembolsar debe ser mayor a cero.');
+        }
+
+        return DB::transaction(function () use ($orderId, $roundedAmount, $cleanReason, $restockItems, $adminUserId) {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->lockForUpdate()->with(['items', 'refunds'])->findOrFail($orderId);
+
+            if (! $lockedOrder->canBeRefunded()) {
+                throw new InvalidArgumentException('Este pedido no tiene saldo elegible para reembolso.');
+            }
+
+            $remaining = $lockedOrder->refundableRemaining();
+            if ($roundedAmount > $remaining + 0.009) {
+                throw new InvalidArgumentException("El monto solicitado (\${$roundedAmount}) supera el saldo disponible por reembolsar (\${$remaining}).");
+            }
+
+            $effectiveAmount = min($roundedAmount, $remaining);
+            $alreadyRefunded = $lockedOrder->refundedAmount();
+            $newRemaining = round($remaining - $effectiveAmount, 2);
+            $becomesFullyRefunded = $newRemaining <= 0.009;
+            $isPartialRefundRecord = ! $becomesFullyRefunded || $alreadyRefunded > 0.0;
+
+            $gatewayResult = [
+                'id' => $lockedOrder->isCashOnPickup() ? ('cash_ref_' . $lockedOrder->id . '_' . now()->format('His')) : null,
+                'status' => 'refunded',
+                'mode' => $lockedOrder->isCashOnPickup() ? 'cash_on_pickup' : 'mercadopago',
+            ];
+
+            if (! $lockedOrder->isCashOnPickup()) {
+                $gateway = app(PaymentGateway::class);
+                if (method_exists($gateway, 'refundOrder')) {
+                    /** @var array{id: string, status: string, mode: string} $gatewayResult */
+                    $gatewayResult = $gateway->refundOrder($lockedOrder, $effectiveAmount, $isPartialRefundRecord, $cleanReason);
+                }
+            }
+
+            $didRestock = false;
+            $metadata = $lockedOrder->metadata ?? [];
+
+            if ($restockItems && $lockedOrder->canRestockOnRefund()) {
+                foreach ($lockedOrder->items as $item) {
+                    if ($item->product_id) {
+                        $this->stockService->incrementStock($item->product_id, $item->quantity);
+                    }
+                }
+
+                $didRestock = true;
+                $metadata['stock_reserved'] = false;
+                $metadata['stock_restored_at'] = now()->toIso8601String();
+            }
+
+            /** @var OrderRefund $refund */
+            $refund = OrderRefund::query()->create([
+                'order_id' => $lockedOrder->id,
+                'user_id' => $adminUserId,
+                'amount' => $effectiveAmount,
+                'is_partial' => ! $becomesFullyRefunded,
+                'restock_items' => $didRestock,
+                'reason' => $cleanReason,
+                'gateway' => (string) ($lockedOrder->payment_gateway ?: Order::GATEWAY_MERCADOPAGO),
+                'gateway_refund_id' => $gatewayResult['id'] ?? null,
+                'status' => (string) ($gatewayResult['status'] ?? 'refunded'),
+                'metadata' => [
+                    'mode' => $gatewayResult['mode'] ?? null,
+                ],
+            ]);
+
+            $metadata['refunded_amount'] = round($lockedOrder->refundedAmount() + $effectiveAmount, 2);
+            $metadata['last_refund_at'] = now()->toIso8601String();
+
+            $lockedOrder->payment_status = $becomesFullyRefunded
+                ? Order::PAYMENT_REFUNDED
+                : Order::PAYMENT_PARTIALLY_REFUNDED;
+
+            if ($becomesFullyRefunded && ! $lockedOrder->isCancelled() && ($didRestock || in_array($lockedOrder->order_status, [Order::STATUS_PENDING, Order::STATUS_PREPARING, Order::STATUS_READY_FOR_PICKUP], true))) {
+                $lockedOrder->order_status = Order::STATUS_CANCELLED;
+                $lockedOrder->cancelled_at = $lockedOrder->cancelled_at ?? now();
+                $metadata['cancellation_reason'] = $metadata['cancellation_reason'] ?? $cleanReason;
+            }
+
+            $lockedOrder->metadata = $metadata;
+            $lockedOrder->save();
+
+            $lockedOrder->load(['items', 'refunds']);
+            $this->sendOrderRefundedEmail($lockedOrder, $refund);
+
+            return $lockedOrder;
+        });
+    }
+
+    public function sendOrderRefundedEmail(Order $order, OrderRefund $refund): void
+    {
+        try {
+            if (! empty($order->customer_email)) {
+                Mail::to($order->customer_email, $order->customer_name)
+                    ->send(new OrderRefundedCustomerMail($order, $refund));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo enviar correo de notificación de reembolso', [
+                'order_number' => $order->order_number,
+                'refund_id' => $refund->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
