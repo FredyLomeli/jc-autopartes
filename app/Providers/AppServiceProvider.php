@@ -4,7 +4,9 @@ namespace App\Providers;
 
 use App\Services\CatalogService;
 use App\Services\CompanySettingService;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Middleware\TrustProxies;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
@@ -40,6 +42,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureTrustProxies();
+
+        RateLimiter::for('mercadolibre-push', static fn () => Limit::perMinute(25));
 
         Vite::prefetch(concurrency: 3);
 

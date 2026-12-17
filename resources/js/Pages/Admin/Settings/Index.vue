@@ -1,7 +1,8 @@
 <script setup>
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import MercadoLibreBatchSyncModal from '@/Components/Admin/MercadoLibreBatchSyncModal.vue';
 import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
@@ -35,6 +36,17 @@ const props = defineProps({
             has_credentials: false,
             connected: false,
             user_id: null,
+        }),
+    },
+    mercadolibreSyncState: {
+        type: Object,
+        default: () => ({
+            auto_sync_enabled: true,
+            worker_active: false,
+            last_heartbeat_at: null,
+            running_job: false,
+            last_report_at: null,
+            last_processed_count: 0,
         }),
     },
     mercadopagoStatus: {
@@ -216,6 +228,18 @@ const previewWebPrice = () => {
     const pct = Math.max(0, Math.min(90, Number(form.settings.ml_web_discount_percentage ?? 10) || 0));
     const web = (1000 / 1.16) * (1 - pct / 100);
     return web.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+const showBackupSyncModal = ref(false);
+const autoSyncActiveForAccount = computed(() => {
+    return Boolean(props.mercadolibreStatus?.connected && props.mercadolibreSyncState?.auto_sync_enabled);
+});
+
+const previewMlPrice = () => {
+    const comm = Math.max(0, Math.min(90, Number(form.settings.ml_commission_percentage ?? 10) || 0));
+    const divisor = Math.max(0.1, 1 - comm / 100);
+    const ml = (900 * 1.16) / divisor;
+    return ml.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 </script>
 
@@ -841,6 +865,36 @@ const previewWebPrice = () => {
                         </button>
                     </div>
                 </div>
+
+                <!-- Comisión editable Web -> Mercado Libre (Web como maestro) -->
+                <div class="pt-4 border-t border-gray-200 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                    <div class="md:col-span-4">
+                        <label for="ml-commission-pct" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Comisión Mercado Libre (%)
+                        </label>
+                        <input
+                            id="ml-commission-pct"
+                            v-model="form.settings.ml_commission_percentage"
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            max="90"
+                            class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                        />
+                        <p class="text-[11px] text-gray-500 mt-1">
+                            Editable en cualquier momento si Mercado Libre cambia su comisión.
+                        </p>
+                    </div>
+
+                    <div class="md:col-span-8 bg-amber-50/60 border border-amber-200 rounded-base px-3.5 py-2.5 text-xs text-gray-700">
+                        <span class="block text-[10px] font-bold uppercase text-amber-800">
+                            Cálculo inverso Web &rarr; ML: (Precio Web &times; 1.16) &divide; (1 - % comisión)
+                        </span>
+                        <span class="font-extrabold text-dark text-sm">
+                            $900.00 Web sin IVA &rarr; ${{ previewMlPrice() }} MXN en Mercado Libre
+                        </span>
+                    </div>
+                </div>
             </div>
 
             <!-- INTEGRACIÓN API MERCADO LIBRE (OAUTH 2.0) -->
@@ -912,12 +966,46 @@ const previewWebPrice = () => {
                         </button>
                     </div>
 
-                    <Link
-                        :href="route('admin.products.index')"
-                        class="text-xs font-bold text-primary hover:underline"
-                    >
-                        Ir al Sincronizador de Artículos &rarr;
-                    </Link>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            v-if="mercadolibreStatus.connected"
+                            type="button"
+                            :disabled="autoSyncActiveForAccount"
+                            @click="showBackupSyncModal = true"
+                            :title="autoSyncActiveForAccount
+                                ? 'Inhabilitado: el job automático y webhooks mantienen sincronizado el catálogo sin intervención manual.'
+                                : 'Ejecutar sincronización manual de respaldo'"
+                            class="px-4 py-2.5 rounded-base border border-gray-300 bg-gray-100 text-gray-700 font-bold text-xs inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                            <span
+                                :class="autoSyncActiveForAccount ? 'bg-emerald-500' : 'bg-gray-400'"
+                                class="w-2 h-2 rounded-full"
+                            ></span>
+                            <span>
+                                {{ autoSyncActiveForAccount ? 'Sincronizado automáticamente' : 'Sincronización manual de respaldo' }}
+                            </span>
+                        </button>
+
+                        <a
+                            v-if="mercadolibreStatus.connected"
+                            :href="route('admin.mercadolibre.sync-report') + '?download=1'"
+                            class="text-xs font-bold text-primary hover:underline px-2"
+                        >
+                            Descargar Reporte JSON &rarr;
+                        </a>
+                    </div>
+                </div>
+
+                <div
+                    v-if="mercadolibreStatus.connected && mercadolibreSyncState.auto_sync_enabled"
+                    class="rounded-base bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                    <span>
+                        <strong>Modo automático activo:</strong> webhooks en tiempo real, empuje Web &rarr; ML (consolidado 15s) y barrido incremental cada 2h habilitados. La sincronización manual permanece bloqueada para evitar doble trabajo.
+                    </span>
+                    <span v-if="mercadolibreSyncState.last_processed_count" class="font-mono text-[11px] font-bold shrink-0">
+                        Último corte: {{ mercadolibreSyncState.last_processed_count }} pzas
+                    </span>
                 </div>
             </div>
 
@@ -1013,5 +1101,10 @@ const previewWebPrice = () => {
                 </div>
             </div>
         </div>
+
+        <MercadoLibreBatchSyncModal
+            v-model="showBackupSyncModal"
+            :connected="mercadolibreStatus.connected"
+        />
     </AdminLayout>
 </template>

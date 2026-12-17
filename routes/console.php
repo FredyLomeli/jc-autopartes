@@ -2,13 +2,25 @@
 
 use App\Jobs\SyncMercadoLibreIncrementalJob;
 use App\Jobs\SyncMercadoLibreOrdersJob;
+use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Schedule::call(static function () {
+    Cache::put(
+        MercadoLibreCatalogSyncService::WORKER_HEARTBEAT_CACHE_KEY,
+        now()->toIso8601String(),
+        now()->addMinutes(5)
+    );
+})
+    ->name('mercadolibre-scheduler-heartbeat')
+    ->everyMinute();
 
 /*
 |--------------------------------------------------------------------------

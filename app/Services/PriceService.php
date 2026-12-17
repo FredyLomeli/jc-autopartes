@@ -20,6 +20,8 @@ class PriceService
 
     public const DEFAULT_ML_WEB_DISCOUNT_PCT = 10.0;
 
+    public const DEFAULT_ML_COMMISSION_PCT = 10.0;
+
     /**
      * Porcentaje de descuento configurado respecto al precio de Mercado Libre sin IVA.
      */
@@ -35,6 +37,23 @@ class PriceService
         }
 
         return self::DEFAULT_ML_WEB_DISCOUNT_PCT;
+    }
+
+    /**
+     * Porcentaje de comisión configurado para calcular precios de Mercado Libre desde la tienda web.
+     */
+    public function getMercadoLibreCommissionPercentage(): float
+    {
+        try {
+            $raw = app(CompanySettingService::class)->get('ml_commission_percentage');
+            if ($raw !== null && $raw !== '' && is_numeric($raw)) {
+                return max(0.0, min(90.0, round((float) $raw, 2)));
+            }
+        } catch (Throwable) {
+            // Entorno sin tabla site_settings (pruebas unitarias aisladas)
+        }
+
+        return self::DEFAULT_ML_COMMISSION_PCT;
     }
 
     /**
@@ -54,6 +73,27 @@ class PriceService
         $netBeforeIva = $mlPrice / (1.0 + self::MEXICO_IVA_RATE);
 
         return round(max(0.0, $netBeforeIva * (1.0 - ($pct / 100.0))), 2);
+    }
+
+    /**
+     * Calcula el precio público sugerido en Mercado Libre (con IVA y comisión incluida)
+     * a partir del precio web unitario sin IVA:
+     * (Precio Web * 1.16) / (1 - comision_ML / 100).
+     */
+    public function calculateMercadoLibrePriceFromWeb(float $webPriceWithoutIva, ?float $commissionPercentage = null): float
+    {
+        if ($webPriceWithoutIva <= 0) {
+            return 0.0;
+        }
+
+        $pct = $commissionPercentage !== null
+            ? max(0.0, min(90.0, $commissionPercentage))
+            : $this->getMercadoLibreCommissionPercentage();
+
+        $divisor = max(0.10, 1.0 - ($pct / 100.0));
+        $withIva = $webPriceWithoutIva * (1.0 + self::MEXICO_IVA_RATE);
+
+        return round(max(0.0, $withIva / $divisor), 2);
     }
 
     /**

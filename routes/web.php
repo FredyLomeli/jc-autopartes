@@ -76,6 +76,7 @@ Route::prefix('admin')
         Route::get('/articulos/crear', [ProductController::class, 'create'])->name('products.create');
         Route::post('/articulos', [ProductController::class, 'store'])->name('products.store');
         Route::post('/articulos/sincronizar-meli', [ProductController::class, 'syncFromMercadoLibre'])->name('products.sync-meli');
+        Route::post('/articulos/{product}/sincronizar-ml', [ProductController::class, 'pushToMercadoLibre'])->name('products.push-meli');
         Route::get('/articulos/{product}/editar', [ProductController::class, 'edit'])->name('products.edit');
         Route::put('/articulos/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::delete('/articulos/{product}', [ProductController::class, 'destroy'])->name('products.destroy');

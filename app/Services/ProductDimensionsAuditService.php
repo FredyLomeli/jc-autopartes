@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\MarketplaceRawItem;
 use App\Models\Product;
 use App\Services\MercadoLibre\MercadoLibreProductMapper;
+use App\Services\MercadoLibre\MercadoLibreProductPushService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -101,7 +103,16 @@ class ProductDimensionsAuditService
                 'width_cm' => round((float) $data['width_cm'], 2),
                 'height_cm' => round((float) $data['height_cm'], 2),
                 'dimensions_locked' => $locked,
+                'mercadolibre_sync_status' => ! empty($fresh->mercadolibre_id) ? 'pending' : $fresh->mercadolibre_sync_status,
             ]);
+
+            if (! empty($fresh->mercadolibre_id)) {
+                $productId = $fresh->id;
+                DB::afterCommit(static fn () => SyncProductToMercadoLibreJob::dispatch(
+                    $productId,
+                    MercadoLibreProductPushService::MODE_DIMENSIONS
+                )->delay(now()->addSeconds(15)));
+            }
 
             return $fresh->fresh();
         });
@@ -363,6 +374,9 @@ class ProductDimensionsAuditService
             'sku' => $product->sku,
             'mercadolibre_id' => $product->mercadolibre_id,
             'mercadolibre_permalink' => $product->mercadolibre_permalink,
+            'mercadolibre_sync_status' => $product->mercadolibre_sync_status,
+            'mercadolibre_sync_error' => $product->mercadolibre_sync_error,
+            'mercadolibre_pushed_at' => $product->mercadolibre_pushed_at?->toIso8601String(),
             'title' => $product->title,
             'category' => $product->category,
             'status' => $product->status,

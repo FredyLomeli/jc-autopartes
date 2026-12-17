@@ -9,6 +9,7 @@ use App\Services\MercadoLibre\MercadoLibreOrdersSyncService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
@@ -45,6 +46,18 @@ class ChannelAnalyticsController extends Controller
         if (! $this->meliOAuthService->isConnected()) {
             return back()->with('error', 'Conecta primero tu cuenta de Mercado Libre en Ajustes para consultar sus ventas.');
         }
+
+        $cooldownKey = 'ml-orders-manual-sync';
+        if (RateLimiter::tooManyAttempts($cooldownKey, 1)) {
+            $seconds = max(1, (int) RateLimiter::availableIn($cooldownKey));
+
+            return back()->with(
+                'error',
+                "Las ventas de Mercado Libre se actualizaron hace unos segundos. Espera {$seconds}s antes de consultar de nuevo."
+            );
+        }
+
+        RateLimiter::hit($cooldownKey, 30);
 
         try {
             $result = $this->meliOrdersSyncService->syncRecentOrders(

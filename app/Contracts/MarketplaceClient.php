@@ -48,6 +48,19 @@ interface MarketplaceClient
     public function updateAvailableStock(string $externalId, int $availableQuantity, ?string $status = null): bool;
 
     /**
+     * Actualiza atributos, precio, existencias o estado de una publicación en el marketplace.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function updateListing(string $externalId, array $payload): array;
+
+    /**
+     * Actualiza el texto plano de descripción de una publicación remota.
+     */
+    public function updateListingDescription(string $externalId, string $plainText): bool;
+
+    /**
      * Obtiene el detalle de una orden remota por su identificador.
      *
      * @return array<string, mixed>

@@ -3,6 +3,7 @@
 namespace App\Services\MercadoLibre;
 
 use App\Contracts\MarketplaceClient;
+use App\Exceptions\MercadoLibreNotFoundException;
 use App\Models\MarketplaceRawItem;
 use App\Models\Product;
 use App\Models\ProductPhoto;
@@ -11,12 +12,17 @@ use App\Services\PriceService;
 use App\Services\StockService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
 class MercadoLibreCatalogSyncService
 {
+    public const FULL_SYNC_ACTIVE_CACHE_KEY = 'mercadolibre:full_sync_active';
+
+    public const WORKER_HEARTBEAT_CACHE_KEY = 'mercadolibre:worker_heartbeat';
+
     public function __construct(
         private readonly MercadoLibreProductMapper $mapper,
         private readonly StockService $stockService,
@@ -224,7 +230,32 @@ class MercadoLibreCatalogSyncService
             throw new RuntimeException('Identificador de publicación vacío.');
         }
 
-        $payload = $this->client->fetchListing($cleanId);
+        try {
+            $payload = $this->client->fetchListing($cleanId);
+        } catch (MercadoLibreNotFoundException) {
+            $existing = Product::query()->where('mercadolibre_id', $cleanId)->first();
+            if ($existing) {
+                $existing->update([
+                    'status' => 'draft',
+                    'mercadolibre_sync_status' => 'error',
+                    'mercadolibre_sync_error' => 'Publicación no encontrada (eliminada) en Mercado Libre.',
+                ]);
+                $this->stockService->setStock($existing, 0);
+                app(CatalogService::class)->clearFilterOptionsCache();
+            }
+
+            Log::info('[MercadoLibreSync] Publicación no encontrada en ML (HTTP 404); notificación descartada limpiamente.', [
+                'mercadolibre_id' => $cleanId,
+                'local_product_id' => $existing?->id,
+            ]);
+
+            return [
+                'product' => $existing?->fresh(),
+                'is_new' => false,
+                'deleted_remote' => true,
+            ];
+        }
+
         $mapped = $this->mapper->map($payload);
         $result = $this->persistMappedPayload($payload, $mapped);
 

@@ -7,6 +7,7 @@ use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
@@ -49,6 +50,18 @@ class MercadoLibreSyncController extends Controller
             ], 401);
         }
 
+        if (! $fixture) {
+            $activeSync = Cache::get(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+            if (is_array($activeSync) && ($activeSync['source'] ?? '') === 'job') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La sincronización automática en segundo plano está en ejecución en este momento. No es necesario correrla manualmente.',
+                    'error_type' => 'AUTO_SYNC_IN_PROGRESS',
+                    'has_more' => false,
+                ], 409);
+            }
+        }
+
         try {
             $result = $this->syncService->syncBatch([
                 'limit' => $limit,
@@ -58,6 +71,18 @@ class MercadoLibreSyncController extends Controller
                 'fixture' => $fixture,
                 'user_id' => $activeToken?->user_id,
             ]);
+
+            if (! $fixture) {
+                if (! empty($result['has_more'])) {
+                    Cache::put(
+                        MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY,
+                        ['source' => 'manual', 'status' => $status, 'updated_at' => now()->toIso8601String()],
+                        now()->addMinutes(15)
+                    );
+                } else {
+                    Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+                }
+            }
 
             return response()->json([
                 'success' => true,
@@ -109,6 +134,8 @@ class MercadoLibreSyncController extends Controller
      */
     public function reset(): JsonResponse
     {
+        Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+
         $this->syncService->generateDiagnosticReport([
             'processed_count' => 0,
             'created_count' => 0,

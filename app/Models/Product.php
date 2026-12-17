@@ -53,6 +53,9 @@ class Product extends Model
         'is_featured',
         'raw_attributes',
         'last_synced_at',
+        'mercadolibre_sync_status',
+        'mercadolibre_sync_error',
+        'mercadolibre_pushed_at',
     ];
 
     protected function casts(): array
@@ -72,6 +75,7 @@ class Product extends Model
             'is_featured' => 'boolean',
             'raw_attributes' => 'array',
             'last_synced_at' => 'datetime',
+            'mercadolibre_pushed_at' => 'datetime',
         ];
     }
 

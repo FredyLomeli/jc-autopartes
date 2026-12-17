@@ -3,6 +3,8 @@
 namespace App\Services\MercadoLibre;
 
 use App\Contracts\MarketplaceClient;
+use App\Exceptions\MercadoLibreNotFoundException;
+use App\Exceptions\MercadoLibreRateLimitException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -156,11 +158,41 @@ class MercadoLibreClient implements MarketplaceClient
             $payload['status'] = $status;
         }
 
+        $this->updateListing($externalId, $payload);
+
+        return true;
+    }
+
+    /**
+     * Actualiza los campos permitidos de una publicación en Mercado Libre (PUT /items/{id}).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function updateListing(string $externalId, array $payload): array
+    {
         $response = $this->authenticatedRequest()
             ->put("{$this->apiBaseUrl}/items/{$externalId}", $payload);
 
         if ($response->failed()) {
-            $this->handleApiError($response, "Error al actualizar existencia de {$externalId} en Mercado Libre");
+            $this->handleApiError($response, "Error al actualizar publicación {$externalId} en Mercado Libre");
+        }
+
+        return (array) $response->json();
+    }
+
+    /**
+     * Actualiza la descripción en texto plano de una publicación (PUT /items/{id}/description).
+     */
+    public function updateListingDescription(string $externalId, string $plainText): bool
+    {
+        $response = $this->authenticatedRequest()
+            ->put("{$this->apiBaseUrl}/items/{$externalId}/description", [
+                'plain_text' => trim($plainText),
+            ]);
+
+        if ($response->failed()) {
+            $this->handleApiError($response, "Error al actualizar descripción de {$externalId} en Mercado Libre");
         }
 
         return $response->successful();
@@ -244,6 +276,19 @@ class MercadoLibreClient implements MarketplaceClient
     {
         $status = $response->status();
         $message = $response->json('message') ?? $response->body();
+
+        if ($status === 404) {
+            throw new MercadoLibreNotFoundException("{$contextMessage} (HTTP 404): {$message}");
+        }
+
+        if ($status === 429) {
+            $retryAfter = max(5, min(180, (int) ($response->header('Retry-After') ?: 30)));
+
+            throw new MercadoLibreRateLimitException(
+                "{$contextMessage} (HTTP 429 - Límite de velocidad alcanzado, reintento en {$retryAfter}s): {$message}",
+                $retryAfter
+            );
+        }
 
         throw new RuntimeException("{$contextMessage} (HTTP {$status}): {$message}");
     }

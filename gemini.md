@@ -35,7 +35,10 @@
    - Al terminar de codificar, entrega un **Resumen de Cambios** indicando los archivos modificados.
    - **DETENTE.** Solicita al PM ejecutar la revisión y pruebas manuales en el navegador.
 4. **Cierre:**
-   - Solo tras la confirmación de "QA Aprobado" por parte del PM, proporciona el comando para `git commit` y actualiza la documentación relevante en `.docs/`.
+   - Solo tras la confirmación de "QA Aprobado" por parte del PM, proporciona el comando para `git commit` y actualiza la documentación relevante en `docs/`.
+5. **Bitácora Obligatoria de Decisiones y Preguntas (`docs/registro_decisiones.md`):**
+   - Cada pregunta relevante, aclaración de negocio o decisión técnica/operativa acordada durante una sesión **DEBE** registrarse en `docs/registro_decisiones.md` con **fecha y hora exacta** (`YYYY-MM-DD HH:mm`), la **decisión tomada**, el **motivo (por qué se decidió)** y los archivos o módulos afectados.
+   - Mantener también sincronizado `docs/estado_actual_y_pendientes.md` cuando una decisión cambie el alcance o estado del roadmap.
 
 ---
 

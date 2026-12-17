@@ -49,10 +49,13 @@ class ProductDimensionsAuditController extends Controller
         ]);
 
         $updated = $this->auditService->updateDimensions($product, $validated);
+        $mlNote = ! empty($updated->mercadolibre_id)
+            ? ' y se programó la actualización de medidas hacia Mercado Libre'
+            : '';
 
         return redirect()
             ->back()
-            ->with('success', "Medidas y peso actualizados para «{$updated->sku}» ({$updated->weight_kg} kg).");
+            ->with('success', "Medidas y peso actualizados para «{$updated->sku}» ({$updated->weight_kg} kg){$mlNote}.");
     }
 
     public function export(Request $request): StreamedResponse

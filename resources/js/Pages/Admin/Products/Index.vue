@@ -1,7 +1,6 @@
 <script setup>
 import { ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
-import MercadoLibreBatchSyncModal from '@/Components/Admin/MercadoLibreBatchSyncModal.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { confirmDialog } from '@/composables/useConfirm';
 
@@ -64,12 +63,6 @@ const confirmDelete = async (item) => {
         });
     }
 };
-
-const showSyncModal = ref(false);
-
-const handleSyncCompleted = () => {
-    router.reload({ preserveScroll: true });
-};
 </script>
 
 <template>
@@ -88,17 +81,15 @@ const handleSyncCompleted = () => {
                 >
                     <span>Auditoría Pesos/Medidas</span>
                 </Link>
-                <button
-                    type="button"
-                    @click="showSyncModal = true"
-                    class="bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-extrabold px-3.5 py-2 rounded-base text-xs sm:text-sm transition-colors shadow-sm inline-flex items-center gap-1.5"
-                    title="Sincronizador masivo de Mercado Libre por lotes"
+                <Link
+                    v-if="mercadolibreConnected"
+                    :href="route('admin.settings.index')"
+                    class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold px-3 py-2 rounded-base text-xs transition-colors inline-flex items-center gap-1.5"
+                    title="Sincronización bidireccional automática activa con Mercado Libre"
                 >
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0020 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 004 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
-                    </svg>
-                    <span>Sincronizar Lotes ML</span>
-                </button>
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>ML Automático</span>
+                </Link>
                 <Link
                     :href="route('admin.products.create')"
                     class="bg-primary hover:bg-primary-hover text-white font-extrabold px-4 py-2 rounded-base text-xs sm:text-sm transition-colors shadow-sm inline-flex items-center gap-1.5"
@@ -383,11 +374,5 @@ const handleSyncCompleted = () => {
                 </div>
             </div>
         </div>
-        <!-- Modal de Sincronización Masiva por Lotes -->
-        <MercadoLibreBatchSyncModal
-            v-model="showSyncModal"
-            :connected="mercadolibreConnected"
-            @completed="handleSyncCompleted"
-        />
     </AdminLayout>
 </template>

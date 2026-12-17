@@ -3,6 +3,8 @@
 namespace App\Jobs;
 
 use App\Contracts\MarketplaceClient;
+use App\Exceptions\MercadoLibreNotFoundException;
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\MercadoLibre\MercadoLibreOrdersSyncService;
@@ -93,6 +95,23 @@ class ProcessMercadoLibreWebhookJob implements ShouldQueue
                 'topic' => $topic,
                 'resource' => $this->resource,
             ]);
+        } catch (MercadoLibreNotFoundException $e) {
+            Log::info('[MLWebhookJob] Recurso inexistente o eliminado en Mercado Libre (HTTP 404); notificación cerrada sin reintentos.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+                'detail' => $e->getMessage(),
+            ]);
+
+            return;
+        } catch (MercadoLibreRateLimitException $e) {
+            Log::warning('[MLWebhookJob] Límite de peticiones (HTTP 429) al procesar webhook; reencolando.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+                'retry_after' => $e->retryAfterSeconds,
+            ]);
+            $this->release($e->retryAfterSeconds);
+
+            return;
         } catch (Throwable $e) {
             Log::error('[MLWebhookJob] Error al procesar webhook de Mercado Libre.', [
                 'topic' => $topic,

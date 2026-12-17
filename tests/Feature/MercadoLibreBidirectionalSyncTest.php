@@ -6,6 +6,7 @@ use App\Contracts\MarketplaceClient;
 use App\Jobs\ProcessMercadoLibreWebhookJob;
 use App\Jobs\SyncMercadoLibreIncrementalJob;
 use App\Jobs\SyncProductStockToMercadoLibreJob;
+use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\MarketplaceToken;
 use App\Models\MercadoLibreOrder;
 use App\Models\Product;
@@ -216,7 +217,10 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
 
     public function test_web_order_payment_and_refund_restock_dispatch_outbound_ml_stock_sync(): void
     {
-        Queue::fake([SyncProductStockToMercadoLibreJob::class]);
+        Queue::fake([
+            SyncProductStockToMercadoLibreJob::class,
+            SyncProductToMercadoLibreJob::class,
+        ]);
 
         $product = Product::query()->create([
             'mercadolibre_id' => 'MLM555111',
@@ -312,7 +316,7 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
             'status' => 'published',
         ]);
 
-        Queue::assertPushed(SyncProductStockToMercadoLibreJob::class, 5);
+        Queue::assertPushed(SyncProductToMercadoLibreJob::class, 1);
     }
 
     public function test_outbound_stock_sync_job_reactivates_paused_listing_when_restocked(): void
@@ -387,5 +391,61 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
                 && $next->autoContinue === true
                 && $next->remainingStatuses === [];
         });
+    }
+
+    public function test_webhook_job_handles_404_deleted_listing_cleanly_without_failing(): void
+    {
+        $this->createConnectedMeliToken();
+
+        $localProduct = Product::query()->create([
+            'mercadolibre_id' => 'MLM5473810498',
+            'title' => 'Pieza Eliminada en ML',
+            'slug' => 'pieza-eliminada-ml',
+            'sku' => 'DEL-5473',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Versa',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 500.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM5473810498*' => Http::response([
+                'message' => 'Item with id MLM5473810498 not found',
+                'error' => 'not_found',
+                'status' => 404,
+            ], 404),
+            'https://api.mercadolibre.com/items/MLM9999999999*' => Http::response([
+                'message' => 'Item with id MLM9999999999 not found',
+                'error' => 'not_found',
+                'status' => 404,
+            ], 404),
+        ]);
+
+        $job1 = new ProcessMercadoLibreWebhookJob('items', '/items/MLM5473810498', '99887766');
+        $job1->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $localProduct->refresh();
+        $this->assertSame('draft', $localProduct->status);
+        $this->assertSame(0, $localProduct->stock);
+
+        $job2 = new ProcessMercadoLibreWebhookJob('items', '/items/MLM9999999999', '99887766');
+        $job2->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $this->assertDatabaseMissing('products', ['mercadolibre_id' => 'MLM9999999999']);
     }
 }

@@ -1,7 +1,8 @@
 <script setup>
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import InputError from '@/Components/InputError.vue';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
     mode: {
@@ -16,9 +17,77 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    pricingConfig: {
+        type: Object,
+        default: () => ({
+            ml_commission_percentage: 10,
+            ml_web_discount_percentage: 10,
+        }),
+    },
+    mercadolibreConnected: {
+        type: Boolean,
+        default: false,
+    },
+    mlPushCooldownRemaining: {
+        type: Number,
+        default: 0,
+    },
 });
 
 const isEdit = props.mode === 'edit' && props.product !== null;
+const pushingToMl = ref(false);
+const cooldownSeconds = ref(Math.max(0, Number(props.mlPushCooldownRemaining || 0)));
+let cooldownTimer = null;
+
+const startCooldownTicker = (seconds) => {
+    cooldownSeconds.value = Math.max(0, Number(seconds || 0));
+    if (cooldownTimer) {
+        clearInterval(cooldownTimer);
+        cooldownTimer = null;
+    }
+    if (cooldownSeconds.value <= 0) return;
+
+    cooldownTimer = setInterval(() => {
+        if (cooldownSeconds.value > 1) {
+            cooldownSeconds.value -= 1;
+        } else {
+            cooldownSeconds.value = 0;
+            clearInterval(cooldownTimer);
+            cooldownTimer = null;
+        }
+    }, 1000);
+};
+
+if (cooldownSeconds.value > 0) {
+    startCooldownTicker(cooldownSeconds.value);
+}
+
+watch(
+    () => props.mlPushCooldownRemaining,
+    (next) => {
+        if (Number(next || 0) > 0) {
+            startCooldownTicker(next);
+        }
+    },
+);
+
+onBeforeUnmount(() => {
+    if (cooldownTimer) {
+        clearInterval(cooldownTimer);
+        cooldownTimer = null;
+    }
+});
+
+const mlPushBlocked = computed(() => {
+    return (
+        pushingToMl.value
+        || cooldownSeconds.value > 0
+        || props.product?.mercadolibre_sync_status === 'pending'
+    );
+});
+
+const mlCommissionPct = computed(() => Number(props.pricingConfig?.ml_commission_percentage ?? 10));
+const mlWebDiscountPct = computed(() => Number(props.pricingConfig?.ml_web_discount_percentage ?? 10));
 
 const initialPhotoUrls =
     props.product?.photo_urls?.length > 0
@@ -72,6 +141,32 @@ const removePhotoUrlField = (index) => {
 
 const handleFileUpload = (event) => {
     form.photos = Array.from(event.target.files || []);
+};
+
+const calculateMlPriceFromWeb = () => {
+    const web = Number(form.price || 0);
+    if (web <= 0) return;
+    const comm = Math.max(0, Math.min(90, mlCommissionPct.value));
+    const divisor = Math.max(0.1, 1 - comm / 100);
+    form.mercadolibre_price = Number(((web * 1.16) / divisor).toFixed(2));
+};
+
+const calculateWebPriceFromMl = () => {
+    const ml = Number(form.mercadolibre_price || 0);
+    if (ml <= 0) return;
+    const disc = Math.max(0, Math.min(90, mlWebDiscountPct.value));
+    form.price = Number(((ml / 1.16) * (1 - disc / 100)).toFixed(2));
+};
+
+const pushNowToMercadoLibre = () => {
+    if (!isEdit || !props.product?.id || pushingToMl.value) return;
+    pushingToMl.value = true;
+    router.post(route('admin.products.push-meli', props.product.id), {}, {
+        preserveScroll: true,
+        onFinish: () => {
+            pushingToMl.value = false;
+        },
+    });
 };
 
 const submit = () => {
@@ -421,9 +516,19 @@ const submit = () => {
                         </h2>
 
                         <div>
-                            <label for="price" class="block text-xs font-bold uppercase text-gray-700 mb-1">
-                                Precio Web Unitario sin IVA (MXN) *
-                            </label>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <label for="price" class="block text-xs font-bold uppercase text-gray-700">
+                                    Precio Web Unitario sin IVA (MXN) *
+                                </label>
+                                <button
+                                    v-if="Number(form.mercadolibre_price || 0) > 0"
+                                    type="button"
+                                    @click="calculateWebPriceFromMl"
+                                    class="text-[11px] font-bold text-primary hover:underline"
+                                >
+                                    Calcular desde ML (-{{ mlWebDiscountPct }}% sin IVA)
+                                </button>
+                            </div>
                             <input
                                 id="price"
                                 v-model.number="form.price"
@@ -437,16 +542,26 @@ const submit = () => {
                         </div>
 
                         <div>
-                            <label for="mercadolibre_price" class="block text-xs font-bold uppercase text-gray-700 mb-1">
-                                Precio Referencia Mercado Libre (MXN, opcional)
-                            </label>
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                <label for="mercadolibre_price" class="block text-xs font-bold uppercase text-gray-700">
+                                    Precio Mercado Libre (IVA + Comisión)
+                                </label>
+                                <button
+                                    v-if="Number(form.price || 0) > 0"
+                                    type="button"
+                                    @click="calculateMlPriceFromWeb"
+                                    class="text-[11px] font-bold text-amber-800 hover:underline"
+                                >
+                                    Calcular con +IVA y {{ mlCommissionPct }}% com.
+                                </button>
+                            </div>
                             <input
                                 id="mercadolibre_price"
                                 v-model="form.mercadolibre_price"
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                placeholder="Solo artículos sincronizados"
+                                placeholder="Opcional o calculado automáticamente"
                                 class="w-full rounded-base border border-border bg-surface px-3.5 py-1.5 text-sm text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                             />
                             <InputError class="mt-1" :message="form.errors.mercadolibre_price" />
@@ -522,23 +637,65 @@ const submit = () => {
                             </span>
                         </div>
 
-                        <div v-if="form.mercadolibre_id" class="p-3 bg-yellow-50 border border-yellow-200 rounded-base text-xs space-y-1">
+                        <div v-if="form.mercadolibre_id" class="p-3 bg-yellow-50 border border-yellow-200 rounded-base text-xs space-y-2">
                             <p class="font-bold text-yellow-900">
                                 Vinculado con publicación de Mercado Libre:
                             </p>
                             <p class="font-mono text-gray-700">
                                 {{ form.mercadolibre_id }}
                             </p>
-                            <a
-                                v-if="form.mercadolibre_permalink"
-                                :href="form.mercadolibre_permalink"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="inline-flex items-center gap-1 text-primary font-bold hover:underline pt-1"
-                            >
-                                <span>Ver publicación en Mercado Libre</span>
-                                <span>↗</span>
-                            </a>
+                            <div v-if="isEdit && product?.mercadolibre_sync_status" class="pt-0.5">
+                                <span
+                                    :class="{
+                                        'bg-emerald-100 text-emerald-800': product.mercadolibre_sync_status === 'synced',
+                                        'bg-amber-100 text-amber-900': product.mercadolibre_sync_status === 'partial' || product.mercadolibre_sync_status === 'pending',
+                                        'bg-rose-100 text-rose-800': product.mercadolibre_sync_status === 'error',
+                                    }"
+                                    class="inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase"
+                                >
+                                    {{
+                                        product.mercadolibre_sync_status === 'synced'
+                                            ? 'Sincronizado en ML'
+                                            : product.mercadolibre_sync_status === 'partial'
+                                                ? 'Actualizado parcial en ML'
+                                                : product.mercadolibre_sync_status === 'pending'
+                                                    ? 'Pendiente en cola ML'
+                                                    : 'Error al enviar a ML'
+                                    }}
+                                </span>
+                                <p v-if="product.mercadolibre_sync_error" class="text-[11px] text-rose-700 mt-1">
+                                    {{ product.mercadolibre_sync_error }}
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3 pt-1">
+                                <a
+                                    v-if="form.mercadolibre_permalink"
+                                    :href="form.mercadolibre_permalink"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="inline-flex items-center gap-1 text-primary font-bold hover:underline"
+                                >
+                                    <span>Ver publicación en ML</span>
+                                    <span>↗</span>
+                                </a>
+                                <button
+                                    v-if="isEdit && mercadolibreConnected"
+                                    type="button"
+                                    :disabled="mlPushBlocked"
+                                    @click="pushNowToMercadoLibre"
+                                    class="px-2.5 py-1 rounded bg-yellow-400 hover:bg-yellow-500 disabled:opacity-50 disabled:cursor-not-allowed text-gray-900 font-extrabold text-[11px] transition-colors"
+                                >
+                                    {{
+                                        pushingToMl
+                                            ? 'Enviando...'
+                                            : product?.mercadolibre_sync_status === 'pending'
+                                                ? 'En cola ML (espera)...'
+                                                : cooldownSeconds > 0
+                                                    ? `Disponible en ${cooldownSeconds}s`
+                                                    : 'Enviar cambios ahora a ML'
+                                    }}
+                                </button>
+                            </div>
                         </div>
 
                         <div>

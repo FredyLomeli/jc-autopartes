@@ -2,9 +2,10 @@
 
 namespace App\Services;
 
-use App\Jobs\SyncProductStockToMercadoLibreJob;
+use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\Product;
 use App\Models\ProductPhoto;
+use App\Services\MercadoLibre\MercadoLibreProductPushService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -167,6 +168,9 @@ class AdminProductService
             'id' => $product->id,
             'mercadolibre_id' => $product->mercadolibre_id,
             'mercadolibre_permalink' => $product->mercadolibre_permalink,
+            'mercadolibre_sync_status' => $product->mercadolibre_sync_status,
+            'mercadolibre_sync_error' => $product->mercadolibre_sync_error,
+            'mercadolibre_pushed_at' => $product->mercadolibre_pushed_at?->toIso8601String(),
             'sku' => $product->sku,
             'part_number' => $product->part_number ?? '',
             'oem_number' => $product->oem_number ?? '',
@@ -276,7 +280,6 @@ class AdminProductService
                 $product->id
             );
 
-            $previousStock = $this->stockService->getAvailableStock($product);
             $dimensionsChanged = $this->dimensionsModified($product, $validated);
             $dimensionsLocked = array_key_exists('dimensions_locked', $validated)
                 ? ((bool) $validated['dimensions_locked'] || $dimensionsChanged)
@@ -315,9 +318,13 @@ class AdminProductService
             $this->priceService->setPrice($product, (float) $validated['price']);
             $this->stockService->setStock($product, (int) $validated['stock']);
 
-            if ((int) $validated['stock'] !== $previousStock && ! empty($product->mercadolibre_id)) {
+            if (! empty($product->mercadolibre_id)) {
                 $productId = $product->id;
-                DB::afterCommit(static fn () => SyncProductStockToMercadoLibreJob::dispatch($productId));
+                $product->update(['mercadolibre_sync_status' => 'pending']);
+                DB::afterCommit(static fn () => SyncProductToMercadoLibreJob::dispatch(
+                    $productId,
+                    MercadoLibreProductPushService::MODE_FULL
+                )->delay(now()->addSeconds(15)));
             }
 
             if (array_key_exists('photo_urls', $validated) || ! empty($uploadedPhotos)) {

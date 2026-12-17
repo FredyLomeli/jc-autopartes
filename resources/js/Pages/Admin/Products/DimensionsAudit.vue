@@ -159,6 +159,10 @@ const scopeTabs = [
             </div>
 
             <!-- Tabs + Filtros -->
+            <div class="bg-blue-50 border border-blue-200 text-blue-900 rounded-card px-4 py-3 text-xs leading-relaxed">
+                <strong>Protección automática para Mercado Libre:</strong> cada vez que guardas peso y medidas se protegen de inmediato en la tienda (<code class="font-mono">dimensions_locked</code>) y su envío a Mercado Libre se agrupa en cola cada <strong>15 segundos</strong> (máx. 25 piezas/min), por lo que corregir un error dos veces en la misma fila no provoca bloqueos.
+            </div>
+
             <div class="bg-white rounded-card border border-border p-4 shadow-xs space-y-4">
                 <div class="flex flex-wrap gap-2 border-b border-border pb-3">
                     <button
@@ -256,6 +260,26 @@ const scopeTabs = [
                                         >
                                             ML ↗
                                         </a>
+                                        <span
+                                            v-if="row.mercadolibre_sync_status"
+                                            :title="row.mercadolibre_sync_error || ''"
+                                            :class="{
+                                                'bg-emerald-100 text-emerald-800': row.mercadolibre_sync_status === 'synced',
+                                                'bg-amber-100 text-amber-900': row.mercadolibre_sync_status === 'pending' || row.mercadolibre_sync_status === 'partial',
+                                                'bg-rose-100 text-rose-800': row.mercadolibre_sync_status === 'error',
+                                            }"
+                                            class="px-1.5 py-0.5 rounded font-bold uppercase text-[10px]"
+                                        >
+                                            {{
+                                                row.mercadolibre_sync_status === 'synced'
+                                                    ? 'ML OK'
+                                                    : row.mercadolibre_sync_status === 'pending'
+                                                        ? 'ML cola'
+                                                        : row.mercadolibre_sync_status === 'partial'
+                                                            ? 'ML parcial'
+                                                            : 'ML error'
+                                            }}
+                                        </span>
                                     </div>
                                     <p class="font-bold text-dark text-xs leading-snug line-clamp-2">{{ row.title }}</p>
                                 </td>

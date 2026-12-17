@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Services\CatalogService;
 use App\Services\CompanySettingService;
+use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\Payments\MercadoPagoOAuthService;
 use App\Services\PriceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -24,6 +26,8 @@ class SettingController extends Controller
     private const PRIVACY_PDF_KEY = 'privacy_policy_pdf_path';
 
     private const ML_DISCOUNT_KEY = 'ml_web_discount_percentage';
+
+    private const ML_COMMISSION_KEY = 'ml_commission_percentage';
 
     private readonly MercadoLibreOAuthService $meliOAuthService;
 
@@ -49,7 +53,9 @@ class SettingController extends Controller
     {
         $settings = $this->settingService->getAll();
         $discountPct = $this->priceService->getMercadoLibreWebDiscountPercentage();
+        $commissionPct = $this->priceService->getMercadoLibreCommissionPercentage();
         $settings[self::ML_DISCOUNT_KEY] = (string) ($settings[self::ML_DISCOUNT_KEY] ?? $discountPct);
+        $settings[self::ML_COMMISSION_KEY] = (string) ($settings[self::ML_COMMISSION_KEY] ?? $commissionPct);
 
         $msiConfig = $this->settingService->getMercadoPagoMsiConfig();
         $settings[CompanySettingService::KEY_MP_MSI_ENABLED] = $msiConfig['enabled'] ? '1' : '0';
@@ -57,6 +63,10 @@ class SettingController extends Controller
 
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
+
+        $activeFullSync = Cache::get(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+        $heartbeatAt = Cache::get(MercadoLibreCatalogSyncService::WORKER_HEARTBEAT_CACHE_KEY);
+        $diagnosticReport = app(MercadoLibreCatalogSyncService::class)->getDiagnosticReport();
 
         $mlSyncedPricingCount = Product::query()
             ->whereNotNull('mercadolibre_price')
@@ -72,11 +82,20 @@ class SettingController extends Controller
             'pricingStats' => [
                 'ml_synced_count' => $mlSyncedPricingCount,
                 'discount_percentage' => $discountPct,
+                'commission_percentage' => $commissionPct,
             ],
             'mercadolibreStatus' => [
                 'has_credentials' => (bool) ($meliStatus['has_credentials'] ?? false),
                 'connected' => (bool) ($meliStatus['connected'] ?? false),
                 'user_id' => $meliStatus['user_id'] ?? null,
+            ],
+            'mercadolibreSyncState' => [
+                'auto_sync_enabled' => true,
+                'worker_active' => ! empty($heartbeatAt),
+                'last_heartbeat_at' => $heartbeatAt,
+                'running_job' => is_array($activeFullSync) && ($activeFullSync['source'] ?? '') === 'job',
+                'last_report_at' => $diagnosticReport['fecha_actualizacion'] ?? null,
+                'last_processed_count' => (int) ($diagnosticReport['resumen']['total_procesados_acumulados'] ?? 0),
             ],
             'mercadopagoStatus' => $mpStatus,
         ]);
@@ -91,6 +110,7 @@ class SettingController extends Controller
             'settings' => ['required', 'array'],
             'settings.*' => ['nullable'],
             'settings.' . self::ML_DISCOUNT_KEY => ['nullable', 'numeric', 'min:0', 'max:90'],
+            'settings.' . self::ML_COMMISSION_KEY => ['nullable', 'numeric', 'min:0', 'max:90'],
             'settings.' . CompanySettingService::KEY_MP_MSI_ENABLED => ['nullable'],
             'settings.' . CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS => ['nullable', 'in:3,6'],
         ]);
@@ -106,6 +126,16 @@ class SettingController extends Controller
                 'label' => 'Descuento web respecto a Mercado Libre sin IVA (%)',
             ]);
             unset($settings[self::ML_DISCOUNT_KEY]);
+        }
+
+        if (array_key_exists(self::ML_COMMISSION_KEY, $settings)) {
+            $commPct = round(max(0.0, min(90.0, (float) ($settings[self::ML_COMMISSION_KEY] ?? PriceService::DEFAULT_ML_COMMISSION_PCT))), 2);
+            $this->settingService->set(self::ML_COMMISSION_KEY, (string) $commPct, [
+                'group' => 'social',
+                'type' => 'number',
+                'label' => 'Comisión estimada de Mercado Libre para cálculo inverso (%)',
+            ]);
+            unset($settings[self::ML_COMMISSION_KEY]);
         }
 
         if (array_key_exists(CompanySettingService::KEY_MP_MSI_ENABLED, $settings)) {

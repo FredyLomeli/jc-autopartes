@@ -9,6 +9,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -50,6 +51,23 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
             return;
         }
 
+        if (! $this->fixture && $this->scrollId === null && $this->offset === 0 && $this->status === 'active') {
+            $activeSync = Cache::get(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+            if (is_array($activeSync) && ($activeSync['source'] ?? '') === 'manual') {
+                Log::info('[SyncMercadoLibreJob] Omitido porque hay una sincronización manual de respaldo en curso.');
+
+                return;
+            }
+        }
+
+        if (! $this->fixture) {
+            Cache::put(
+                MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY,
+                ['source' => 'job', 'status' => $this->status, 'updated_at' => now()->toIso8601String()],
+                now()->addMinutes(15)
+            );
+        }
+
         try {
             $result = $syncService->syncBatch([
                 'limit' => $this->limit,
@@ -86,8 +104,13 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     fixture: $this->fixture,
                     remainingStatuses: $restStatuses,
                 )->delay(now()->addSeconds(2));
+            } elseif (! $this->fixture) {
+                Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
             }
         } catch (Throwable $e) {
+            if (! $this->fixture) {
+                Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
+            }
             Log::error("[SyncMercadoLibreJob] Error durante la sincronización en segundo plano: {$e->getMessage()}");
             throw $e;
         }
