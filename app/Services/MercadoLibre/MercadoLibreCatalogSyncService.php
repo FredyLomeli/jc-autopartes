@@ -136,47 +136,9 @@ class MercadoLibreCatalogSyncService
                 continue;
             }
 
-            // Almacenar el JSON crudo en marketplace_raw_items
+            // Normalizar e insertar en products + raw item
             try {
-                MarketplaceRawItem::query()->updateOrCreate(
-                    ['external_id' => $meliId],
-                    [
-                        'marketplace' => 'mercadolibre',
-                        'title' => $payload['title'] ?? null,
-                        'status' => $payload['status'] ?? 'active',
-                        'raw_payload' => $payload,
-                        'fetched_at' => now(),
-                    ]
-                );
-            } catch (Throwable) {
-                // Silencioso en entornos locales sin BD
-            }
-
-            // Normalizar e insertar en products
-            try {
-                $result = DB::transaction(function () use ($mapped, $meliId) {
-                    /** @var Product|null $product */
-                    $product = Product::query()
-                        ->where('mercadolibre_id', $meliId)
-                        ->first();
-
-                    $isNew = false;
-
-                    $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id);
-
-                    if ($product) {
-                        $product->update($this->preserveLockedDimensions($product, $attributes));
-                    } else {
-                        $product = Product::query()->create($attributes);
-                        $isNew = true;
-                    }
-
-                    $this->priceService->setPrice($product, $mapped['target_price']);
-                    $this->stockService->setStock($product, $mapped['target_stock']);
-                    $this->syncProductPhotos($product, $mapped['photo_urls']);
-
-                    return ['product' => $product->fresh(['photos']), 'is_new' => $isNew];
-                });
+                $result = $this->persistMappedPayload($payload, $mapped);
 
                 if ($result['is_new']) {
                     $createdCount++;
@@ -244,6 +206,31 @@ class MercadoLibreCatalogSyncService
         }
 
         return $batchResult;
+    }
+
+    /**
+     * Sincroniza una sola publicación desde Mercado Libre hacia la tienda local (usado por Webhooks).
+     *
+     * @return array{product: Product, is_new: bool}
+     */
+    public function syncSingleItem(string $externalId): array
+    {
+        if (! $this->client) {
+            throw new RuntimeException('Cliente de marketplace no disponible para sincronizar artículo.');
+        }
+
+        $cleanId = strtoupper(trim($externalId));
+        if ($cleanId === '') {
+            throw new RuntimeException('Identificador de publicación vacío.');
+        }
+
+        $payload = $this->client->fetchListing($cleanId);
+        $mapped = $this->mapper->map($payload);
+        $result = $this->persistMappedPayload($payload, $mapped);
+
+        app(CatalogService::class)->clearFilterOptionsCache();
+
+        return $result;
     }
 
     /**
@@ -363,30 +350,7 @@ class MercadoLibreCatalogSyncService
             $meliId = $mapped['attributes']['mercadolibre_id'];
 
             try {
-                $result = DB::transaction(function () use ($mapped, $meliId) {
-                    /** @var Product|null $product */
-                    $product = Product::query()
-                        ->where('mercadolibre_id', $meliId)
-                        ->first();
-
-                    $isNew = false;
-
-                    $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id);
-
-                    if ($product) {
-                        $product->update($this->preserveLockedDimensions($product, $attributes));
-                    } else {
-                        $product = Product::query()->create($attributes);
-                        $isNew = true;
-                    }
-
-                    // Fuentes de verdad obligatorias para precio y stock
-                    $this->priceService->setPrice($product, $mapped['target_price']);
-                    $this->stockService->setStock($product, $mapped['target_stock']);
-                    $this->syncProductPhotos($product, $mapped['photo_urls']);
-
-                    return ['product' => $product->fresh(['photos']), 'is_new' => $isNew];
-                });
+                $result = $this->persistMappedPayload($payload, $mapped, saveRawItem: false);
 
                 if ($result['is_new']) {
                     $createdCount++;
@@ -666,6 +630,59 @@ class MercadoLibreCatalogSyncService
         );
 
         return $attributes;
+    }
+
+    /**
+     * Persiste una publicación mapeada en `marketplace_raw_items` y `products` respetando medidas bloqueadas.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array{attributes: array<string, mixed>, photo_urls: array<int, string>, target_price: float, target_stock: int}  $mapped
+     * @return array{product: Product, is_new: bool}
+     */
+    private function persistMappedPayload(array $payload, array $mapped, bool $saveRawItem = true): array
+    {
+        $meliId = (string) ($mapped['attributes']['mercadolibre_id'] ?? ($payload['id'] ?? ''));
+
+        if ($saveRawItem && $meliId !== '') {
+            try {
+                MarketplaceRawItem::query()->updateOrCreate(
+                    ['external_id' => $meliId],
+                    [
+                        'marketplace' => 'mercadolibre',
+                        'title' => $payload['title'] ?? null,
+                        'status' => $payload['status'] ?? 'active',
+                        'raw_payload' => $payload,
+                        'fetched_at' => now(),
+                    ]
+                );
+            } catch (Throwable) {
+                // Silencioso en entornos aislados sin tabla raw
+            }
+        }
+
+        return DB::transaction(function () use ($mapped, $meliId) {
+            /** @var Product|null $product */
+            $product = Product::query()
+                ->where('mercadolibre_id', $meliId)
+                ->first();
+
+            $isNew = false;
+
+            $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id);
+
+            if ($product) {
+                $product->update($this->preserveLockedDimensions($product, $attributes));
+            } else {
+                $product = Product::query()->create($attributes);
+                $isNew = true;
+            }
+
+            $this->priceService->setPrice($product, $mapped['target_price']);
+            $this->stockService->setStock($product, $mapped['target_stock']);
+            $this->syncProductPhotos($product, $mapped['photo_urls']);
+
+            return ['product' => $product->fresh(['photos']), 'is_new' => $isNew];
+        });
     }
 
     private function isMissingTableInUnitTest(Throwable $e): bool

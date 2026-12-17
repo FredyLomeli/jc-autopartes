@@ -15,6 +15,7 @@ class MercadoLibreDispatchSyncJobCommand extends Command
     protected $signature = 'meli:queue-sync
                             {--limit=50 : Cantidad de refacciones por lote (por defecto 50)}
                             {--all : Encadenar automáticamente lotes hasta sincronizar los 12,000 productos}
+                            {--include-paused : Incluir publicaciones pausadas después de las activas en modo continuo}
                             {--fixture : Ejecutar con datos locales de prueba}';
 
     /**
@@ -28,6 +29,7 @@ class MercadoLibreDispatchSyncJobCommand extends Command
     {
         $limit = (int) $this->option('limit');
         $all = (bool) $this->option('all');
+        $includePaused = (bool) $this->option('include-paused');
         $fixture = (bool) $this->option('fixture');
 
         $this->info('===============================================================');
@@ -41,6 +43,7 @@ class MercadoLibreDispatchSyncJobCommand extends Command
             status: 'active',
             autoContinue: $all,
             fixture: $fixture,
+            remainingStatuses: ($all && $includePaused) ? ['paused'] : [],
         );
 
         $this->info("✅ Job despachado a la cola de base de datos exitosamente.");

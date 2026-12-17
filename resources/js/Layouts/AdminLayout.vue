@@ -41,6 +41,13 @@ const mainNavItems = [
         badge: null,
     },
     {
+        name: 'Reportes y Canales',
+        routeName: 'admin.reports.index',
+        matchPrefix: '/admin/reportes',
+        exact: false,
+        badge: null,
+    },
+    {
         name: 'Clientes',
         routeName: 'admin.customers.index',
         matchPrefix: '/admin/clientes',

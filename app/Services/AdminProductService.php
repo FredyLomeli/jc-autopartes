@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\SyncProductStockToMercadoLibreJob;
 use App\Models\Product;
 use App\Models\ProductPhoto;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -275,6 +276,7 @@ class AdminProductService
                 $product->id
             );
 
+            $previousStock = $this->stockService->getAvailableStock($product);
             $dimensionsChanged = $this->dimensionsModified($product, $validated);
             $dimensionsLocked = array_key_exists('dimensions_locked', $validated)
                 ? ((bool) $validated['dimensions_locked'] || $dimensionsChanged)
@@ -312,6 +314,11 @@ class AdminProductService
             // Única fuente de verdad para precio y existencia
             $this->priceService->setPrice($product, (float) $validated['price']);
             $this->stockService->setStock($product, (int) $validated['stock']);
+
+            if ((int) $validated['stock'] !== $previousStock && ! empty($product->mercadolibre_id)) {
+                $productId = $product->id;
+                DB::afterCommit(static fn () => SyncProductStockToMercadoLibreJob::dispatch($productId));
+            }
 
             if (array_key_exists('photo_urls', $validated) || ! empty($uploadedPhotos)) {
                 $this->syncProductPhotos(

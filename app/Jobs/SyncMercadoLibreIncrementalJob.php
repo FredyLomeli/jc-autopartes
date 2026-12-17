@@ -26,6 +26,9 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
      */
     public int $timeout = 60;
 
+    /**
+     * @param  array<int, string>  $remainingStatuses
+     */
     public function __construct(
         public int $limit = 50,
         public ?string $scrollId = null,
@@ -33,6 +36,7 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
         public string $status = 'active',
         public bool $autoContinue = false,
         public bool $fixture = false,
+        public array $remainingStatuses = [],
     ) {}
 
     public function handle(
@@ -58,7 +62,7 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
 
             Log::info("[SyncMercadoLibreJob] Lote procesado con éxito: {$result['processed_count']} piezas ({$result['created_count']} nuevas, {$result['updated_count']} actualizadas).");
 
-            // Si autoContinue está activo y hay más piezas por procesar, encadenar el siguiente lote
+            // Si autoContinue está activo y hay más piezas en el estatus actual, encadenar el siguiente lote
             if ($this->autoContinue && $result['has_more'] && ! empty($result['next_scroll_id'])) {
                 self::dispatch(
                     limit: $this->limit,
@@ -67,6 +71,20 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     status: $this->status,
                     autoContinue: true,
                     fixture: $this->fixture,
+                    remainingStatuses: $this->remainingStatuses,
+                )->delay(now()->addSeconds(2));
+            } elseif ($this->autoContinue && ! empty($this->remainingStatuses)) {
+                $nextStatus = $this->remainingStatuses[0];
+                $restStatuses = array_values(array_slice($this->remainingStatuses, 1));
+
+                self::dispatch(
+                    limit: $this->limit,
+                    scrollId: null,
+                    offset: 0,
+                    status: $nextStatus,
+                    autoContinue: true,
+                    fixture: $this->fixture,
+                    remainingStatuses: $restStatuses,
                 )->delay(now()->addSeconds(2));
             }
         } catch (Throwable $e) {

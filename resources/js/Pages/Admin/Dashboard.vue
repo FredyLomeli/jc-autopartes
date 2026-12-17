@@ -15,6 +15,10 @@ defineProps({
         type: Array,
         default: () => [],
     },
+    channelSummary: {
+        type: Object,
+        default: null,
+    },
 });
 </script>
 
@@ -26,12 +30,20 @@ defineProps({
         subtitle="Resumen general de catálogo e indicadores operativos"
     >
         <template #actions>
-            <Link
-                :href="route('admin.products.index')"
-                class="bg-primary hover:bg-primary-hover text-white font-bold px-4 py-2 rounded-base text-xs sm:text-sm transition-colors"
-            >
-                Administrar Artículos
-            </Link>
+            <div class="flex flex-wrap items-center gap-2">
+                <Link
+                    :href="route('admin.reports.index')"
+                    class="bg-white border border-border hover:bg-surface text-dark font-bold px-3.5 py-2 rounded-base text-xs sm:text-sm transition-colors"
+                >
+                    Analítica Multicanal
+                </Link>
+                <Link
+                    :href="route('admin.products.index')"
+                    class="bg-primary hover:bg-primary-hover text-white font-bold px-4 py-2 rounded-base text-xs sm:text-sm transition-colors"
+                >
+                    Administrar Artículos
+                </Link>
+            </div>
         </template>
 
         <div class="space-y-8">
@@ -98,6 +110,58 @@ defineProps({
                         </div>
                         <p class="text-xs text-gray-500 mt-3 pt-2 border-t border-border/60">
                             {{ card.subtext }}
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Comparativa rápida Tienda Web vs Mercado Libre (30 días) -->
+            <section v-if="channelSummary" class="bg-white rounded-card border border-border p-5 shadow-sm">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
+                            Comparativa de Canales ({{ channelSummary.period_label }})
+                        </h2>
+                        <p class="text-xs text-gray-500">
+                            Participación y ventas reales entre Tienda Web y Mercado Libre
+                        </p>
+                    </div>
+                    <Link
+                        :href="route('admin.reports.index')"
+                        class="text-xs font-bold text-primary hover:underline whitespace-nowrap"
+                    >
+                        Ver desglose por 10 categorías &rarr;
+                    </Link>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="rounded-base border border-border bg-surface/50 p-4">
+                        <span class="text-[11px] font-bold uppercase text-gray-500">Tienda Web (Directa)</span>
+                        <p class="text-xl font-extrabold text-dark mt-1">
+                            {{ channelSummary.web.formatted_collected_revenue }}
+                        </p>
+                        <p class="text-xs text-gray-500 mt-1">
+                            {{ channelSummary.web.orders_count }} pedidos · {{ channelSummary.web.units_sold }} pzas ({{ channelSummary.web.share_pct }}%)
+                        </p>
+                    </div>
+
+                    <div class="rounded-base border border-border bg-amber-50/40 p-4">
+                        <span class="text-[11px] font-bold uppercase text-amber-800">Mercado Libre</span>
+                        <p class="text-xl font-extrabold text-dark mt-1">
+                            {{ channelSummary.mercadolibre.formatted_gross_revenue }}
+                        </p>
+                        <p class="text-xs text-gray-600 mt-1">
+                            {{ channelSummary.mercadolibre.orders_count }} ventas · {{ channelSummary.mercadolibre.units_sold }} pzas ({{ channelSummary.mercadolibre.share_pct }}%) · Neto: {{ channelSummary.mercadolibre.formatted_net_revenue }}
+                        </p>
+                    </div>
+
+                    <div class="rounded-base border border-border bg-emerald-50/40 p-4">
+                        <span class="text-[11px] font-bold uppercase text-emerald-800">Ingreso Combinado</span>
+                        <p class="text-xl font-extrabold text-emerald-900 mt-1">
+                            {{ channelSummary.combined.formatted_gross_revenue }}
+                        </p>
+                        <p class="text-xs text-emerald-700 mt-1">
+                            {{ channelSummary.combined.orders_count }} órdenes totales · Neto tras comisiones: {{ channelSummary.combined.formatted_net_revenue }}
                         </p>
                     </div>
                 </div>

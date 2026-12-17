@@ -43,7 +43,22 @@ interface MarketplaceClient
     ): array;
 
     /**
-     * Sincroniza la existencia disponible hacia el marketplace.
+     * Sincroniza la existencia disponible (y opcionalmente el estado active/paused) hacia el marketplace.
      */
-    public function updateAvailableStock(string $externalId, int $availableQuantity): bool;
+    public function updateAvailableStock(string $externalId, int $availableQuantity, ?string $status = null): bool;
+
+    /**
+     * Obtiene el detalle de una orden remota por su identificador.
+     *
+     * @return array<string, mixed>
+     */
+    public function fetchOrder(string $orderId): array;
+
+    /**
+     * Consulta las órdenes de venta del vendedor con paginación y filtros.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    public function searchSellerOrders(string $sellerId, array $params = []): array;
 }

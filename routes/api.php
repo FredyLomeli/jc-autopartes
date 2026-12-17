@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Webhooks\MercadoLibreWebhookController;
 use App\Http\Controllers\Webhooks\MercadoPagoWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -14,3 +15,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/webhooks/mercadopago', [MercadoPagoWebhookController::class, 'handle'])
     ->name('api.webhooks.mercadopago');
+
+Route::post('/webhooks/mercadolibre', [MercadoLibreWebhookController::class, 'handle'])
+    ->name('api.webhooks.mercadolibre');

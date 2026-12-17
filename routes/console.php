@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\SyncMercadoLibreIncrementalJob;
+use App\Jobs\SyncMercadoLibreOrdersJob;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -23,6 +24,15 @@ Schedule::command('queue:work --stop-when-empty --max-time=50')
     ->withoutOverlapping();
 
 // 2. Sincronización incremental periódica con Mercado Libre (cada 2 horas)
-Schedule::job(new SyncMercadoLibreIncrementalJob(limit: 50, autoContinue: false))
+Schedule::job(new SyncMercadoLibreIncrementalJob(
+    limit: 50,
+    status: 'active',
+    autoContinue: true,
+    remainingStatuses: ['paused'],
+))
     ->everyTwoHours()
+    ->withoutOverlapping();
+
+Schedule::job(new SyncMercadoLibreOrdersJob(maxPages: 4, limit: 50))
+    ->hourly()
     ->withoutOverlapping();

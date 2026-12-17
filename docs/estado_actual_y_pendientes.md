@@ -1,6 +1,6 @@
 # Estado Actual del Proyecto y Pendientes — JC Autopartes
 
-**Última actualización:** 16 de diciembre de 2026  
+**Última actualización:** 16 de diciembre de 2026 (cierre Bloque E)  
 **Rama activa:** `feat/meli-sync-real`
 
 ---
@@ -57,17 +57,21 @@
    - Reembolsos totales y parciales desde `/admin/pedidos/{id}` vía `POST /v1/orders/{id}/refund` (y en efectivo en tienda), historial en `order_refunds`, checkbox explícito para reingreso de inventario sin duplicación y correos automáticos vía **Gmail SMTP** (compra/apartado, reembolsos y cambios de estado logístico: `preparing`, `ready_for_pickup`, `shipped` con guía, `delivered` y `cancelled`).
 
 ### Bloque C — Infraestructura de Salida a Producción
-1. **Dominio definitivo:** `https://jc-autopartes-tepa.com` (DNS, SSL/HTTPS, `APP_URL`, callbacks OAuth y URLs finales de webhooks en producción).
-2. **Correo transaccional vía Gmail SMTP *(Configurado y probado en desarrollo)*:** `MAIL_MAILER=smtp` activo con Contraseña de Aplicación (2FA) enviando correos de pedidos, reembolsos y actualizaciones logísticas. *(Pendiente revisar volumen en producción si excede ~500 envíos diarios).*
+1. **Dominio definitivo:** `https://jc-autopartes-tepa.com` (DNS, SSL/HTTPS, `APP_URL`, callbacks OAuth y URLs finales de webhooks en producción: Mercado Pago `.../api/webhooks/mercadopago` y Mercado Libre `.../api/webhooks/mercadolibre`).
+2. **Scheduler / Cron cada 1 minuto (decisión de arquitectura):** programar `* * * * *` ejecutando `php artisan schedule:run` dentro del contenedor/servidor para procesar de inmediato la cola (`queue:work --stop-when-empty --max-time=50`), webhooks ML (`items`, `orders_v2`), sincronización continua de catálogo (`active` + `paused` cada 2h) y ventas de Mercado Libre (cada 1h).
+3. **Correo transaccional vía Gmail SMTP *(Configurado y probado en desarrollo)*:** `MAIL_MAILER=smtp` activo con Contraseña de Aplicación (2FA) enviando correos de pedidos, reembolsos y actualizaciones logísticas. *(Pendiente revisar volumen en producción si excede ~500 envíos diarios).*
 
 ### Bloque D — Paquetexpress Real + Auditoría de Medidas/Pesos (Fase D)
 1. **Cotización universal (sin excepciones, incluye motores):** se elimina la excepción previa de ocultar motores/cofres/defensas bajo *«Cotizar por WhatsApp»*; **todos** los artículos cotizan por medidas y peso desde origen **C.P. `47600`** (convenio corporativo Paquetexpress en trámite de accesos Sandbox/Producción). Validar soporte **LTL / tarima (>70 kg)** en la API contratada y definir si se automatiza emisión de guías PDF.
 2. **Auditoría de medidas/pesos en `/admin` *(Completado)*:** implementado en `/admin/articulos/auditoria-medidas` (`ProductDimensionsAuditService`, `DimensionsAudit.vue`, CSV UTF-8 y `dimensions_locked` en `MercadoLibreCatalogSyncService`). **Pendiente operativo del cliente:** revisar y corregir pesos reales sobre los artículos detectados (`19` sin `SELLER_PACKAGE_*` y motores/cajas con pesos bajos en `not_specified`) antes de conectar Paquetexpress en vivo.
 
-### Bloque E — Sincronización Bidireccional Continua ML ↔ e-Commerce y Analítica Multicanal (Fase E + Slice 5)
-- **Cron actual (`routes/console.php`):** `SyncMercadoLibreIncrementalJob` está configurado con `limit: 50, autoContinue: false` y aún no corre `schedule:run` en producción.
-- **Sincronización bidireccional:** habilitar `schedule:run` + Webhooks oficiales de ML (`items`, `orders_v2`), barrido completo (`autoContinue: true`) incluyendo manejo de publicaciones activas y **pausadas** (`paused`), y llamada automática a `MercadoLibreClient::updateAvailableStock()` al confirmarse o reembolsarse (con reingreso) un pedido en tienda web. *(Nota: `MercadoLibreOAuthService::getValidAccessToken()` ya renueva el token ML de 6h usando `refresh_token`)*.
-- **Indicadores de ventas por canal y 10 categorías:** módulo/reporte en `/admin` comparando ventas (`$` y piezas) entre **MercadoLibre** (consultando órdenes cerradas de ML vía API) y la **Tienda Web**, desglosado con monto y porcentaje de participación por cada una de las **10 categorías oficiales** (además del cálculo de comisión/margen neto de Slice 5).
+### Bloque E — Sincronización Bidireccional Continua ML ↔ e-Commerce y Analítica Multicanal *(Completado — Validado en Staging)*
+- **Cron y colas (`routes/console.php`):** definido `queue:work --stop-when-empty --max-time=50` cada **1 minuto** (sujeto al disparo de `php artisan schedule:run` cada minuto en servidor/producción), `SyncMercadoLibreIncrementalJob` cada 2 horas con `autoContinue: true` encadenando publicaciones `active` y `paused` (preservando `dimensions_locked`), y `SyncMercadoLibreOrdersJob` cada 1 hora.
+- **Webhooks oficiales de Mercado Libre (`POST /api/webhooks/mercadolibre`):**
+  - URL registrada en pruebas/staging: `https://jc-autopartes.frexal.net/api/webhooks/mercadolibre` *(al pasar a producción cambiar a `https://jc-autopartes-tepa.com/api/webhooks/mercadolibre`)*.
+  - Tópicos activos: `items` y `orders_v2` (`MercadoLibreWebhookController` responde `200 OK` inmediato y delega a `ProcessMercadoLibreWebhookJob`, sincronizando la orden, comisiones y existencia de la pieza sin bucle de eco).
+- **Sincronización saliente Web → ML (`SyncProductStockToMercadoLibreJob`):** se dispara tras confirmar transacción en pagos acreditados (`markOrderAsPaid`), apartados contra entrega (`reserveCashOnPickupOrder`), cancelaciones/reembolsos con reingreso (`cancelOrder`, `refundOrder`) y ajustes manuales de stock en `/admin/articulos`, pausando al llegar a `0` o reactivando (`active`) al restablecer existencia.
+- **Analítica multicanal y 10 categorías (`/admin/reportes` + tarjeta en `/admin`):** tablas `mercadolibre_orders` / `mercadolibre_order_items`, `ChannelAnalyticsService` y vista comparativa entre **Mercado Libre** (ventas brutas, `sale_fee` reales y neto) y **Tienda Web** (ventas cobradas, comisión estimada Mercado Pago / efectivo mostrador sin comisión y ahorro de canal directo), desglosada en las **10 categorías oficiales** con filtro por periodo y botón **Actualizar Ventas de ML**.
 
 ### Bloque F — Clientes y WhatsApp Cloud API CRM (Fase F — Confirmado Activo)
 - `/admin/clientes` sigue como vista *«Próximamente»* (`PlaceholderModuleController`).

@@ -13,6 +13,7 @@ class AdminDashboardService
         private readonly StockService $stockService,
         private readonly PriceService $priceService,
         private readonly ?MercadoLibreOAuthService $meliOAuthService = null,
+        private readonly ?ChannelAnalyticsService $channelAnalyticsService = null,
     ) {}
 
     /**
@@ -77,6 +78,21 @@ class AdminDashboardService
             // Entorno offline / testing
         }
 
+        $channelSummary = null;
+        try {
+            $analytics = $this->channelAnalyticsService ?? app(ChannelAnalyticsService::class);
+            $report30 = $analytics->getComparisonReport('30d');
+            $channelSummary = [
+                'period_label' => $report30['period_label'],
+                'web' => $report30['web'],
+                'mercadolibre' => $report30['mercadolibre'],
+                'combined' => $report30['combined'],
+                'top_categories' => array_slice($report30['categories'] ?? [], 0, 3),
+            ];
+        } catch (Throwable) {
+            // Entorno offline / testing
+        }
+
         return [
             'catalogStats' => [
                 'total_products' => $totalProducts,
@@ -91,6 +107,7 @@ class AdminDashboardService
                 'formatted_revenue' => $this->priceService->format($paidRevenue),
                 'preparing_orders' => $preparingOrdersCount,
             ],
+            'channelSummary' => $channelSummary,
             'demoCards' => [
                 [
                     'label' => 'Ventas Web Pagadas',
@@ -112,10 +129,10 @@ class AdminDashboardService
                 ],
                 [
                     'label' => 'Sincronización Mercado Libre',
-                    'value' => $meliConnected ? 'Conectada' : 'Sin vincular',
+                    'value' => $meliConnected ? 'Bidireccional Activa' : 'Sin vincular',
                     'subtext' => $meliConnected
-                        ? 'Cuenta oficial vinculada para sincronizar catálogo'
-                        : 'Vincula tu cuenta en Configuración para importar productos',
+                        ? 'Catálogo, webhooks y existencias vinculados en ambos canales'
+                        : 'Vincula tu cuenta en Configuración para sincronizar en vivo',
                     'badge' => 'Canal',
                 ],
             ],

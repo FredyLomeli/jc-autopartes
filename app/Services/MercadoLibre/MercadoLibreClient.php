@@ -144,20 +144,68 @@ class MercadoLibreClient implements MarketplaceClient
     }
 
     /**
-     * Actualiza la existencia disponible de una publicación en Mercado Libre.
+     * Actualiza la existencia disponible (y opcionalmente el estado active/paused) en Mercado Libre.
      */
-    public function updateAvailableStock(string $externalId, int $availableQuantity): bool
+    public function updateAvailableStock(string $externalId, int $availableQuantity, ?string $status = null): bool
     {
+        $payload = [
+            'available_quantity' => max(0, $availableQuantity),
+        ];
+
+        if ($status !== null && in_array($status, ['active', 'paused'], true)) {
+            $payload['status'] = $status;
+        }
+
         $response = $this->authenticatedRequest()
-            ->put("{$this->apiBaseUrl}/items/{$externalId}", [
-                'available_quantity' => max(0, $availableQuantity),
-            ]);
+            ->put("{$this->apiBaseUrl}/items/{$externalId}", $payload);
 
         if ($response->failed()) {
             $this->handleApiError($response, "Error al actualizar existencia de {$externalId} en Mercado Libre");
         }
 
         return $response->successful();
+    }
+
+    /**
+     * Consulta una orden específica de Mercado Libre (/orders/{id}).
+     *
+     * @return array<string, mixed>
+     */
+    public function fetchOrder(string $orderId): array
+    {
+        $response = $this->authenticatedRequest()
+            ->get("{$this->apiBaseUrl}/orders/{$orderId}");
+
+        if ($response->failed()) {
+            $this->handleApiError($response, "Error al consultar la orden {$orderId} en Mercado Libre");
+        }
+
+        return (array) $response->json();
+    }
+
+    /**
+     * Consulta las órdenes del vendedor autenticado (/orders/search).
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    public function searchSellerOrders(string $sellerId, array $params = []): array
+    {
+        $query = array_merge([
+            'seller' => $sellerId,
+            'sort' => 'date_desc',
+            'limit' => 50,
+            'offset' => 0,
+        ], $params);
+
+        $response = $this->authenticatedRequest()
+            ->get("{$this->apiBaseUrl}/orders/search", $query);
+
+        if ($response->failed()) {
+            $this->handleApiError($response, "Error al consultar órdenes de venta del vendedor {$sellerId}");
+        }
+
+        return (array) $response->json();
     }
 
     /**

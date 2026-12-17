@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Contracts\PaymentGateway;
 use App\Exceptions\InsufficientStockException;
+use App\Jobs\SyncProductStockToMercadoLibreJob;
 use App\Mail\OrderConfirmedCustomerMail;
 use App\Mail\OrderNotificationAdminMail;
 use App\Mail\OrderRefundedCustomerMail;
@@ -231,6 +232,7 @@ class OrderService
 
             // Despacho de notificaciones por correo electrónico (comprador y almacén)
             $this->sendOrderConfirmedEmails($lockedOrder);
+            $this->dispatchStockSyncToMercadoLibre($lockedOrder);
 
             return $lockedOrder;
         });
@@ -277,6 +279,7 @@ class OrderService
             }
 
             $this->sendOrderConfirmedEmails($lockedOrder);
+            $this->dispatchStockSyncToMercadoLibre($lockedOrder);
 
             return $lockedOrder;
         });
@@ -382,6 +385,7 @@ class OrderService
 
             // Si ya estaba pagada o tenía stock apartado (contra entrega) y aún no ha sido restituido, restituir existencias
             $metadata = $lockedOrder->metadata ?? [];
+            $didRestock = false;
             if (empty($metadata['stock_restored_at']) && $lockedOrder->hasReservedStock()) {
                 foreach ($lockedOrder->items as $item) {
                     if ($item->product_id) {
@@ -389,6 +393,7 @@ class OrderService
                     }
                 }
 
+                $didRestock = true;
                 $metadata['stock_reserved'] = false;
                 $metadata['stock_restored_at'] = now()->toIso8601String();
             }
@@ -402,6 +407,10 @@ class OrderService
 
             $lockedOrder->metadata = $metadata;
             $lockedOrder->save();
+
+            if ($didRestock) {
+                $this->dispatchStockSyncToMercadoLibre($lockedOrder);
+            }
 
             return $lockedOrder;
         });
@@ -476,6 +485,7 @@ class OrderService
                 $didRestock = true;
                 $metadata['stock_reserved'] = false;
                 $metadata['stock_restored_at'] = now()->toIso8601String();
+                $this->dispatchStockSyncToMercadoLibre($lockedOrder);
             }
 
             /** @var OrderRefund $refund */
@@ -561,7 +571,34 @@ class OrderService
     }
 
     /**
-     * Genera un identificador de pedido único e incremental en formato JC-YYYY-XXXXX.
+     * Despacha en segundo plano la actualización de existencias hacia Mercado Libre
+     * tras confirmar la transacción, únicamente para piezas vinculadas con `mercadolibre_id`.
+     */
+    private function dispatchStockSyncToMercadoLibre(Order $order): void
+    {
+        $productIds = $order->items
+            ->pluck('product_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($productIds->isEmpty()) {
+            return;
+        }
+
+        $linkedIds = Product::query()
+            ->whereIn('id', $productIds)
+            ->whereNotNull('mercadolibre_id')
+            ->where('mercadolibre_id', '!=', '')
+            ->pluck('id');
+
+        foreach ($linkedIds as $productId) {
+            DB::afterCommit(static fn () => SyncProductStockToMercadoLibreJob::dispatch((int) $productId));
+        }
+    }
+
+    /**
+     * Genera el identificador de pedido único e incremental en formato JC-YYYY-XXXXX.
      */
     public function generateOrderNumber(): string
     {

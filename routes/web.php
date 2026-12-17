@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\BannerController;
 use App\Http\Controllers\Admin\BrandLogoController;
+use App\Http\Controllers\Admin\ChannelAnalyticsController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\FaqController;
 use App\Http\Controllers\Admin\MercadoLibreAuthController;
@@ -113,6 +114,8 @@ Route::prefix('admin')
         Route::patch('/pedidos/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.update-status');
         Route::post('/pedidos/{order}/confirmar-efectivo', [OrderController::class, 'confirmCashPayment'])->name('orders.confirm-cash-payment');
         Route::post('/pedidos/{order}/reembolsar', [OrderController::class, 'refund'])->name('orders.refund');
+        Route::get('/reportes', [ChannelAnalyticsController::class, 'index'])->name('reports.index');
+        Route::post('/reportes/sincronizar-ml', [ChannelAnalyticsController::class, 'syncMercadoLibreOrders'])->name('reports.sync-ml');
         Route::get('/clientes', [PlaceholderModuleController::class, 'customers'])->name('customers.index');
         Route::get('/ajustes', [SettingController::class, 'index'])->name('settings.index');
         Route::put('/ajustes', [SettingController::class, 'update'])->name('settings.update');

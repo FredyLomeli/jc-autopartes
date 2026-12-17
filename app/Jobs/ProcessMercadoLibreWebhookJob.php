@@ -1,0 +1,118 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Contracts\MarketplaceClient;
+use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
+use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use App\Services\MercadoLibre\MercadoLibreOrdersSyncService;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * Procesa notificaciones webhook de Mercado Libre (`items`, `orders_v2`) en segundo plano.
+ */
+class ProcessMercadoLibreWebhookJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 3;
+
+    public int $timeout = 45;
+
+    public function __construct(
+        public string $topic,
+        public string $resource,
+        public ?string $userId = null,
+    ) {}
+
+    public function handle(
+        MarketplaceClient $client,
+        MercadoLibreOAuthService $oauthService,
+        MercadoLibreCatalogSyncService $catalogSyncService,
+        MercadoLibreOrdersSyncService $ordersSyncService,
+    ): void {
+        $activeToken = $oauthService->getActiveToken();
+        if (! $activeToken) {
+            Log::warning('[MLWebhookJob] Notificación omitida: sin token activo de Mercado Libre.', [
+                'topic' => $this->topic,
+                'resource' => $this->resource,
+            ]);
+
+            return;
+        }
+
+        if ($this->userId !== null && $this->userId !== '' && (string) $activeToken->user_id !== '' && (string) $activeToken->user_id !== $this->userId) {
+            Log::info('[MLWebhookJob] Notificación ignorada: corresponde a otro vendedor.', [
+                'payload_user_id' => $this->userId,
+                'active_user_id' => $activeToken->user_id,
+            ]);
+
+            return;
+        }
+
+        $topic = strtolower(trim($this->topic));
+        $resourceId = $this->extractResourceId($this->resource);
+
+        if ($resourceId === '') {
+            Log::warning('[MLWebhookJob] Recurso vacío en notificación.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+            ]);
+
+            return;
+        }
+
+        try {
+            if ($topic === 'items') {
+                $catalogSyncService->syncSingleItem($resourceId);
+
+                return;
+            }
+
+            if (in_array($topic, ['orders_v2', 'orders'], true)) {
+                $orderPayload = $client->fetchOrder($resourceId);
+                $ordersSyncService->upsertFromOrderPayload($orderPayload);
+
+                foreach ((array) ($orderPayload['order_items'] ?? []) as $orderItem) {
+                    $itemId = (string) ($orderItem['item']['id'] ?? '');
+                    if ($itemId !== '') {
+                        $catalogSyncService->syncSingleItem($itemId);
+                    }
+                }
+
+                return;
+            }
+
+            Log::info('[MLWebhookJob] Tópico recibido sin acción requerida.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+            ]);
+        } catch (Throwable $e) {
+            Log::error('[MLWebhookJob] Error al procesar webhook de Mercado Libre.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw $e;
+        }
+    }
+
+    private function extractResourceId(string $resource): string
+    {
+        $clean = trim(explode('?', $resource)[0], '/');
+        if ($clean === '') {
+            return '';
+        }
+
+        $segments = explode('/', $clean);
+
+        return (string) end($segments);
+    }
+}
