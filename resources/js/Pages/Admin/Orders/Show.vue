@@ -2,6 +2,7 @@
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     order: {
@@ -32,8 +33,15 @@ const cashForm = useForm({});
 
 const showStatusModal = ref(false);
 
-const confirmCashPayment = () => {
-    if (!confirm(`¿Confirmar que el cliente pagó ${props.order.formatted_total} en efectivo directo en tienda?`)) {
+const confirmCashPayment = async () => {
+    const ok = await confirmDialog({
+        title: 'Confirmar Cobro en Efectivo',
+        message: `¿Confirmar que el cliente pagó ${props.order.formatted_total} en efectivo directo en tienda?`,
+        confirmText: 'Sí, confirmar cobro',
+        variant: 'success',
+    });
+
+    if (!ok) {
         return;
     }
 
@@ -42,9 +50,16 @@ const confirmCashPayment = () => {
     });
 };
 
-const updateStatus = () => {
+const updateStatus = async () => {
     if (statusForm.order_status === 'cancelled') {
-        if (!confirm('¿Estás seguro de cancelar este pedido? Si el pedido ya estaba pagado, el stock de las refacciones se restituirá automáticamente al inventario.')) {
+        const ok = await confirmDialog({
+            title: `Cancelar pedido ${props.order.order_number}`,
+            message: '¿Estás seguro de cancelar este pedido? Si el pedido ya estaba pagado o apartado, el stock de las refacciones se restituirá automáticamente al inventario.',
+            confirmText: 'Sí, cancelar pedido',
+            variant: 'danger',
+        });
+
+        if (!ok) {
             return;
         }
     }
@@ -84,12 +99,19 @@ const openRefundModal = () => {
     }
 };
 
-const submitRefund = () => {
+const submitRefund = async () => {
     const labelAmount = refundForm.refund_type === 'full'
         ? props.order.formatted_refundable_remaining
         : `$${Number(refundForm.amount || 0).toFixed(2)} MXN`;
 
-    if (!confirm(`¿Confirmar emisión de reembolso (${labelAmount}) para el pedido ${props.order.order_number}? Esta acción notificará al cliente por correo.`)) {
+    const ok = await confirmDialog({
+        title: `Emitir reembolso (${labelAmount})`,
+        message: `¿Confirmar emisión de reembolso (${labelAmount}) para el pedido ${props.order.order_number}? Esta acción notificará al cliente por correo electrónico.`,
+        confirmText: 'Sí, emitir reembolso',
+        variant: 'purple',
+    });
+
+    if (!ok) {
         return;
     }
 

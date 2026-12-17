@@ -2,6 +2,7 @@
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     brandLogos: {
@@ -115,8 +116,15 @@ const reorder = (id, direction) => {
     });
 };
 
-const deleteBrandLogo = (brandLogo) => {
-    if (confirm(`¿Estás seguro de eliminar el logotipo de "${brandLogo.name}"?`)) {
+const deleteBrandLogo = async (brandLogo) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar logotipo de marca',
+        message: `¿Estás seguro de eliminar el logotipo de "${brandLogo.name}"?`,
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.brand-logos.destroy', brandLogo.id), {
             preserveScroll: true,
         });

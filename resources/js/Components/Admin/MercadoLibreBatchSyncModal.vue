@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onUnmounted } from 'vue';
 import axios from 'axios';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     modelValue: {
@@ -204,9 +205,16 @@ const downloadReport = () => {
     window.location.href = route('admin.mercadolibre.sync-report') + '?download=1';
 };
 
-const close = () => {
+const close = async () => {
     if (isRunning.value) {
-        if (!confirm('La sincronización está en curso. ¿Deseas pausar y salir? Podrás reanudarla después.')) {
+        const ok = await confirmDialog({
+            title: 'Sincronización en curso',
+            message: 'La sincronización está en curso. ¿Deseas pausar y salir? Podrás reanudarla después.',
+            confirmText: 'Sí, pausar y salir',
+            variant: 'warning',
+        });
+
+        if (!ok) {
             return;
         }
         pauseSync();

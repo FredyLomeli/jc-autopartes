@@ -2,6 +2,7 @@
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     settings: {
@@ -108,8 +109,15 @@ const uploadLogo = () => {
     });
 };
 
-const deleteLogo = () => {
-    if (confirm('¿Restablecer el logotipo predeterminado del sitio público?')) {
+const deleteLogo = async () => {
+    const ok = await confirmDialog({
+        title: 'Restablecer logotipo',
+        message: '¿Restablecer el logotipo predeterminado del sitio público?',
+        confirmText: 'Sí, restablecer',
+        variant: 'warning',
+    });
+
+    if (ok) {
         router.delete(route('admin.settings.logo.destroy'), {
             preserveScroll: true,
         });
@@ -136,24 +144,45 @@ const uploadLegalPdf = (doc) => {
     });
 };
 
-const deleteLegalPdf = (doc) => {
-    if (confirm(doc.confirmDelete)) {
+const deleteLegalPdf = async (doc) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar documento PDF',
+        message: doc.confirmDelete,
+        confirmText: 'Sí, eliminar PDF',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route(doc.destroyRoute), {
             preserveScroll: true,
         });
     }
 };
 
-const disconnectMercadoLibre = () => {
-    if (confirm('¿Desvincular la cuenta de Mercado Libre? Dejará de sincronizar hasta volver a autorizar.')) {
+const disconnectMercadoLibre = async () => {
+    const ok = await confirmDialog({
+        title: 'Desvincular Mercado Libre',
+        message: '¿Desvincular la cuenta de Mercado Libre? Dejará de sincronizar hasta volver a autorizar.',
+        confirmText: 'Sí, desvincular',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.mercadolibre.disconnect'), {
             preserveScroll: true,
         });
     }
 };
 
-const disconnectMercadoPago = () => {
-    if (confirm('¿Desvincular la cuenta de Mercado Pago? Los cobros en línea volverán al modo respaldo o simulación.')) {
+const disconnectMercadoPago = async () => {
+    const ok = await confirmDialog({
+        title: 'Desvincular Mercado Pago',
+        message: '¿Desvincular la cuenta de Mercado Pago? Los cobros en línea volverán al modo respaldo o simulación.',
+        confirmText: 'Sí, desvincular',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.mercadopago.disconnect'), {
             preserveScroll: true,
         });
@@ -164,9 +193,16 @@ const recalculateForm = useForm({
     discount_percentage: props.settings?.ml_web_discount_percentage ?? props.pricingStats?.discount_percentage ?? 10,
 });
 
-const recalculateWebPrices = () => {
+const recalculateWebPrices = async () => {
     const pct = Number(form.settings.ml_web_discount_percentage ?? recalculateForm.discount_percentage ?? 10);
-    if (!confirm(`¿Recalcular los precios web sin IVA de todos los artículos sincronizados usando ${pct}% de descuento vs. Mercado Libre?`)) {
+    const ok = await confirmDialog({
+        title: 'Recalcular precios web sin IVA',
+        message: `¿Recalcular los precios web sin IVA de todos los artículos sincronizados usando ${pct}% de descuento vs. Mercado Libre?`,
+        confirmText: 'Sí, recalcular',
+        variant: 'primary',
+    });
+
+    if (!ok) {
         return;
     }
 

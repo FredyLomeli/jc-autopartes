@@ -2,6 +2,7 @@
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     faqs: {
@@ -79,8 +80,15 @@ const reorder = (faqId, direction) => {
     });
 };
 
-const deleteFaq = (faq) => {
-    if (confirm(`¿Eliminar la pregunta "${faq.question}"?`)) {
+const deleteFaq = async (faq) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar pregunta frecuente',
+        message: `¿Eliminar la pregunta "${faq.question}"?`,
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.faqs.destroy', faq.id), {
             preserveScroll: true,
         });

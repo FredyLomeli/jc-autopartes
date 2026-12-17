@@ -1,6 +1,7 @@
 <script setup>
 import { Link, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
+import ConfirmModal from '@/Components/Admin/ConfirmModal.vue';
 
 defineProps({
     title: {
@@ -325,5 +326,7 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                 <slot />
             </main>
         </div>
+
+        <ConfirmModal />
     </div>
 </template>

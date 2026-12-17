@@ -2,6 +2,7 @@
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     banners: {
@@ -89,8 +90,15 @@ const reorder = (bannerId, direction) => {
     });
 };
 
-const deleteBanner = (banner) => {
-    if (confirm(`¿Estás seguro de que deseas eliminar este banner?`)) {
+const deleteBanner = async (banner) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar banner',
+        message: '¿Estás seguro de que deseas eliminar este banner?',
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.banners.destroy', banner.id), {
             preserveScroll: true,
         });

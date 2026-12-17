@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import MercadoLibreBatchSyncModal from '@/Components/Admin/MercadoLibreBatchSyncModal.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     products: {
@@ -49,8 +50,15 @@ const clearFilters = () => {
     router.get(route('admin.products.index'));
 };
 
-const confirmDelete = (item) => {
-    if (window.confirm(`¿Deseas eliminar la refacción "${item.title}" (SKU: ${item.sku})?`)) {
+const confirmDelete = async (item) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar refacción',
+        message: `¿Deseas eliminar la refacción "${item.title}" (SKU: ${item.sku})?`,
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.products.destroy', item.id), {
             preserveScroll: true,
         });

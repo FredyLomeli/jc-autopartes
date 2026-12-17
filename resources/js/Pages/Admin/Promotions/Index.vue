@@ -2,6 +2,7 @@
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
     promotions: {
@@ -103,8 +104,15 @@ const submitPromo = () => {
     }
 };
 
-const deletePromo = (promo) => {
-    if (confirm(`¿Eliminar la campaña "${promo.name}"?`)) {
+const deletePromo = async (promo) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar campaña de promoción',
+        message: `¿Eliminar la campaña "${promo.name}"?`,
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.promotions.destroy', promo.id));
     }
 };
@@ -118,8 +126,15 @@ const submitCoupon = () => {
     });
 };
 
-const deleteCoupon = (coupon) => {
-    if (confirm(`¿Eliminar el cupón "${coupon.code}"?`)) {
+const deleteCoupon = async (coupon) => {
+    const ok = await confirmDialog({
+        title: 'Eliminar cupón de descuento',
+        message: `¿Eliminar el cupón "${coupon.code}"?`,
+        confirmText: 'Sí, eliminar',
+        variant: 'danger',
+    });
+
+    if (ok) {
         router.delete(route('admin.coupons.destroy', coupon.id));
     }
 };
