@@ -52,7 +52,10 @@ class OrderController extends Controller
             'notes' => ['nullable', 'string', 'max:500'],
             'tracking_carrier' => ['nullable', 'string', 'max:80'],
             'tracking_number' => ['nullable', 'string', 'max:120'],
+            'notify_customer' => ['nullable', 'boolean'],
         ]);
+
+        $notifyCustomer = $request->boolean('notify_customer', true);
 
         $this->adminOrderService->updateOrderStatus(
             $order,
@@ -60,6 +63,7 @@ class OrderController extends Controller
             $validated['notes'] ?? null,
             $validated['tracking_carrier'] ?? null,
             $validated['tracking_number'] ?? null,
+            $notifyCustomer,
         );
 
         return redirect()->back()->with('success', 'El estado del pedido fue actualizado correctamente.');

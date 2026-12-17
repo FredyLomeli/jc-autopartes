@@ -1,11 +1,11 @@
 # Estado Actual del Proyecto y Pendientes — JC Autopartes
 
-**Última actualización:** 27 de noviembre de 2026  
+**Última actualización:** 16 de diciembre de 2026  
 **Rama activa:** `feat/meli-sync-real`
 
 ---
 
-## 1. Avance Real Construido (~55%–60% del alcance total del proyecto)
+## 1. Avance Real Construido (~75%–80% del alcance total del proyecto)
 
 ### Módulos operativos en código y probados con datos reales
 1. **Sitio público SSR (Blade + Tailwind + Alpine.js):**
@@ -25,9 +25,11 @@
    - `MercadoLibreCatalogSyncService::syncFromRawChunked()` procesa `marketplace_raw_items` en bloques de 250.
    - Comando `php artisan catalog:purge-seeded` (`--dry-run` / `--force`) para retirar artículos semilla sin `mercadolibre_id`, protegiendo los referenciados en `order_items`.
 4. **Panel Administrativo (`/admin`, Vue 3 + Inertia.js):**
-   - Artículos (`/admin/articulos`), **Auditoría de Pesos y Medidas (`/admin/articulos/auditoria-medidas`)** con edición inline, exportación CSV UTF-8, detección de incompletos (`19`) / motores (`<50 kg`) / transmisiones (`<20 kg`) y protección `dimensions_locked` ante futuras sincronizaciones ML (`php artisan catalog:audit-dimensions`), Pedidos (`/admin/pedidos`), Banners (`/admin/banners`), FAQs (`/admin/faqs`), Promociones y Cupones (`/admin/promociones`), Ajustes de Empresa (`/admin/ajustes` con subida de PDFs legales y logotipo).
-5. **Carrito, Promociones, Checkout y Pagos (Fase C):**
-   - `StockService` (`lockForUpdate`), `PriceService` (campañas + cupones), checkout en 3 pasos, pasarela `MercadoPagoPaymentGateway` + webhook HMAC-SHA256 y correos transaccionales *(actualmente con credenciales vacías / modo simulación; pendiente implementar flujo OAuth Marketplace de Mercado Pago y validación con correo SMTP real).*
+   - Artículos (`/admin/articulos`), **Auditoría de Pesos y Medidas (`/admin/articulos/auditoria-medidas`)** con edición inline, exportación CSV UTF-8, detección de incompletos (`19`) / motores (`<50 kg`) / transmisiones (`<20 kg`) y protección `dimensions_locked` ante futuras sincronizaciones ML (`php artisan catalog:audit-dimensions`), **Logotipos de Marcas (`/admin/marcas`)** administrables con selector de marcas del catálogo y escritura libre, Pedidos (`/admin/pedidos`) con flujo de estados diferenciado por modalidad + seguimiento de guía + reembolsos totales/parciales, Banners (`/admin/banners`), FAQs (`/admin/faqs`), Promociones y Cupones (`/admin/promociones`), Ajustes de Empresa (`/admin/ajustes` con subida de PDFs legales, logotipo y configuración Mercado Pago + MSI).
+5. **Carrito, Promociones, Checkout, Pagos y Correos Transaccionales (Fase C):**
+   - `StockService` (`lockForUpdate`), `PriceService` (campañas + cupones + regla `-10%` vs ML sin IVA), checkout en 3 pasos con facturación +16% IVA opcional y **pago en efectivo contra entrega en tienda (`cash_on_pickup`)**.
+   - Pasarela `MercadoPagoPaymentGateway` sobre **Orders API v1 (`POST /v1/orders`, `GET /v1/orders/{id}`, `POST /v1/orders/{id}/refund`)**, soporte OAuth Marketplace (`MercadoPagoOAuthService`), toggle de **3–6 MSI** en `/admin/ajustes` y Webhook HMAC-SHA256 validado en Sandbox (`ORDTST...`).
+   - Correos transaccionales activos vía **Gmail SMTP (`smtp.gmail.com:587`)**: confirmación de compra/apartado (`OrderConfirmedCustomerMail`), alerta al almacén (`OrderNotificationAdminMail`), notificación de reembolso (`OrderRefundedCustomerMail`) y avisos logísticos por cambio de estado (`OrderStatusUpdatedCustomerMail`: alistando en almacén, listo para recoger en Matriz, enviado a paquetería con guía, entregado y cancelado).
 
 ---
 
@@ -47,18 +49,16 @@
    - Columna `mercadolibre_price` en `products`, fórmula `(Precio ML / 1.16) * (1 - descuento_ML)` (`10%` configurable en `/admin/ajustes` con botón **Recalcular Precios Web**), comando `catalog:recalculate-web-prices` y etiquetas **«Precio sin IVA / + IVA»** en catálogo, ficha, carrito y checkout.
    - *(Nota: validar ante contador el esquema de mostrar precios sin IVA y cobrar +IVA bajo demanda por reglas SAT/PROFECO).*
 2. **Facturación opcional con +16% IVA en Checkout (`OrderService`, `checkout/index.blade.php`) *(Completado — QA Aprobado)*:** checkbox *«Requiero factura (+16% IVA)»* con captura de datos fiscales (**RFC, Razón Social, Régimen Fiscal, Uso de CFDI, C.P. fiscal**), cálculo de **+16% IVA sobre productos (tras descuento) + envío**, partida `'IVA 16% (Facturación)'` en Mercado Pago, visualización en correos y `/admin/pedidos`.
-3. **Pago en efectivo contra entrega en tienda *(Siguiente slice antes de MP OAuth)*:** cuando el cliente seleccione recolección en mostrador (`pickup`), permitir elegir entre **Mercado Pago** o **Pago en efectivo en tienda**.
-3. **Mercado Pago OAuth (Modelo Marketplace) + Control de MSI:**
-   - Implementar flujo OAuth 2.0 (`authorization_code` + `offline_access`) desde aplicación Marketplace propia para que el cliente vincule su cuenta desde `/admin/ajustes` sin compartir llaves técnicas.
-   - Renovación automática de `access_token`/`refresh_token` en segundo plano (vigencia rotativa de 180 días; solo requiere reautorizar manualmente si vence sin renovarse), `notification_url` + Webhook centralizado y pruebas en Sandbox (cuenta Marketplace + vendedor + comprador de prueba).
-   - Toggle en `/admin/ajustes` para **habilitar o deshabilitar Meses Sin Intereses (MSI)** por completo; cuando esté activo, topar máximo de **3 a 6 MSI** (`installments: 6`, costo financiero absorbido por la tienda).
-4. **Devoluciones y Reembolsos desde `/admin/pedidos`:**
-   - Modal en detalle del pedido para emitir reembolsos **totales o parciales** vía API de Mercado Pago (`POST /v1/payments/{id}/refunds`), con motivo obligatorio.
-   - Casilla explícita (*checkbox*) para decidir si las piezas devueltas **reingresan al inventario** (`StockService`, con sincronización automática hacia ML en Fase E) y correo automático al cliente notificando el reembolso.
+3. **Pago en efectivo contra entrega en tienda *(Completado — QA Aprobado)*:** cuando el cliente selecciona recolección en mostrador (`pickup`), puede elegir entre **Mercado Pago** o **Pago en efectivo en tienda (`cash_on_pickup`)** con apartado atómico de inventario y confirmación de cobro en `/admin/pedidos`.
+4. **Mercado Pago Orders API v1 + OAuth + Control de MSI *(Completado — QA Sandbox Aprobado)*:**
+   - Migrado a **Orders API (`POST /v1/orders`, `checkout_url`)** con HMAC-SHA256 verificado en Sandbox.
+   - Flujo OAuth 2.0 (`MercadoPagoOAuthService`) listo para conectar cuenta cobradora desde `/admin/ajustes` una vez configuradas credenciales de app Marketplace en producción, además de toggle para **habilitar/deshabilitar 3–6 Meses Sin Intereses (MSI)**.
+5. **Devoluciones, Reembolsos y Correos Transaccionales *(Completado — QA Sandbox Aprobado)*:**
+   - Reembolsos totales y parciales desde `/admin/pedidos/{id}` vía `POST /v1/orders/{id}/refund` (y en efectivo en tienda), historial en `order_refunds`, checkbox explícito para reingreso de inventario sin duplicación y correos automáticos vía **Gmail SMTP** (compra/apartado, reembolsos y cambios de estado logístico: `preparing`, `ready_for_pickup`, `shipped` con guía, `delivered` y `cancelled`).
 
 ### Bloque C — Infraestructura de Salida a Producción
-1. **Dominio definitivo:** `https://jc-autopartes-tepa.com` (DNS, SSL/HTTPS, `APP_URL`, callbacks OAuth y URLs finales de webhooks).
-2. **Correo transaccional vía Gmail SMTP:** configurar `MAIL_MAILER=smtp` con cuenta Gmail y Contraseña de Aplicación (2FA) para confirmaciones de pedido, contacto y reembolsos *(considerando el límite diario ~500 envíos en cuentas gratuitas de Gmail)*.
+1. **Dominio definitivo:** `https://jc-autopartes-tepa.com` (DNS, SSL/HTTPS, `APP_URL`, callbacks OAuth y URLs finales de webhooks en producción).
+2. **Correo transaccional vía Gmail SMTP *(Configurado y probado en desarrollo)*:** `MAIL_MAILER=smtp` activo con Contraseña de Aplicación (2FA) enviando correos de pedidos, reembolsos y actualizaciones logísticas. *(Pendiente revisar volumen en producción si excede ~500 envíos diarios).*
 
 ### Bloque D — Paquetexpress Real + Auditoría de Medidas/Pesos (Fase D)
 1. **Cotización universal (sin excepciones, incluye motores):** se elimina la excepción previa de ocultar motores/cofres/defensas bajo *«Cotizar por WhatsApp»*; **todos** los artículos cotizan por medidas y peso desde origen **C.P. `47600`** (convenio corporativo Paquetexpress en trámite de accesos Sandbox/Producción). Validar soporte **LTL / tarima (>70 kg)** en la API contratada y definir si se automatiza emisión de guías PDF.

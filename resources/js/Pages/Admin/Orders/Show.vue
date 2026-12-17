@@ -19,6 +19,7 @@ const statusForm = useForm({
     notes: props.order.admin_notes || '',
     tracking_carrier: props.order.tracking_carrier || '',
     tracking_number: props.order.tracking_number || '',
+    notify_customer: true,
 });
 
 const cancellationPresets = [
@@ -300,6 +301,18 @@ const getOrderStatusBadgeClass = (status) => {
                         </button>
                     </div>
                 </div>
+
+                <label
+                    v-if="statusForm.order_status !== 'pending'"
+                    class="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer pt-1"
+                >
+                    <input
+                        v-model="statusForm.notify_customer"
+                        type="checkbox"
+                        class="rounded border-gray-300 text-primary focus:ring-primary"
+                    />
+                    <span>Notificar cambio de estado por correo al cliente ({{ order.customer_email }})</span>
+                </label>
 
                 <div class="flex justify-end gap-2 pt-2">
                     <button

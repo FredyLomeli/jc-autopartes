@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Mail\OrderStatusUpdatedCustomerMail;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AdminOrderWorkflowTest extends TestCase
@@ -81,6 +83,8 @@ class AdminOrderWorkflowTest extends TestCase
 
     public function test_pickup_order_can_advance_to_ready_for_pickup_but_rejects_shipped(): void
     {
+        Mail::fake();
+
         $admin = $this->createAdmin();
         [$order] = $this->createOrderWithDelivery(Order::DELIVERY_PICKUP);
 
@@ -101,10 +105,17 @@ class AdminOrderWorkflowTest extends TestCase
         $this->assertSame(Order::STATUS_READY_FOR_PICKUP, $order->order_status);
         $this->assertSame('Listo para Recoger en Mostrador', $order->orderStatusLabel());
         $this->assertSame('Pieza revisada y esperando en ventanilla 2', $order->adminNotes());
+
+        Mail::assertSent(OrderStatusUpdatedCustomerMail::class, function (OrderStatusUpdatedCustomerMail $mail) use ($order) {
+            return $mail->order->id === $order->id
+                && str_contains($mail->render(), 'Tepatitlán');
+        });
     }
 
     public function test_shipping_order_can_be_marked_shipped_with_tracking_and_rejects_ready_for_pickup(): void
     {
+        Mail::fake();
+
         $admin = $this->createAdmin();
         [$order] = $this->createOrderWithDelivery(Order::DELIVERY_SHIPPING);
 
@@ -129,10 +140,20 @@ class AdminOrderWorkflowTest extends TestCase
         $this->assertSame('Paquetexpress', $order->trackingCarrier());
         $this->assertSame('PE987654321MX', $order->trackingNumber());
         $this->assertSame('Entregado a recolección vespertina', $order->adminNotes());
+
+        Mail::assertSent(OrderStatusUpdatedCustomerMail::class, function (OrderStatusUpdatedCustomerMail $mail) use ($order) {
+            $html = $mail->render();
+
+            return $mail->order->id === $order->id
+                && str_contains($html, 'Paquetexpress')
+                && str_contains($html, 'PE987654321MX');
+        });
     }
 
     public function test_cancelling_paid_order_from_admin_stores_reason_and_restores_stock(): void
     {
+        Mail::fake();
+
         $admin = $this->createAdmin();
         [$order, $product] = $this->createOrderWithDelivery(Order::DELIVERY_PICKUP, 2);
 
@@ -147,5 +168,24 @@ class AdminOrderWorkflowTest extends TestCase
         $this->assertSame(Order::STATUS_CANCELLED, $order->order_status);
         $this->assertSame('Pieza no está en óptimas condiciones', $order->cancellationReason());
         $this->assertSame(3, $product->fresh()->stock);
+
+        Mail::assertSent(OrderStatusUpdatedCustomerMail::class, 1);
+    }
+
+    public function test_status_update_can_skip_customer_email_when_notify_customer_is_false(): void
+    {
+        Mail::fake();
+
+        $admin = $this->createAdmin();
+        [$order] = $this->createOrderWithDelivery(Order::DELIVERY_PICKUP);
+
+        $this->actingAs($admin)
+            ->patch("/admin/pedidos/{$order->id}/status", [
+                'order_status' => Order::STATUS_READY_FOR_PICKUP,
+                'notify_customer' => false,
+            ])
+            ->assertRedirect();
+
+        Mail::assertNothingSent();
     }
 }

@@ -117,4 +117,20 @@ class OrderEmailRenderingTest extends TestCase
                 && $mail->hasTo(config('business.email'));
         });
     }
+
+    public function test_cash_on_pickup_emails_use_reserved_order_subject_instead_of_paid_subject(): void
+    {
+        $order = $this->createSampleOrder();
+        $order->payment_gateway = Order::GATEWAY_CASH_ON_PICKUP;
+        $order->payment_status = Order::PAYMENT_PENDING;
+        $order->delivery_method = Order::DELIVERY_PICKUP;
+        $order->paid_at = null;
+
+        $customerMail = new OrderConfirmedCustomerMail($order);
+        $adminMail = new OrderNotificationAdminMail($order);
+
+        $this->assertStringContainsString('¡Pedido Apartado!', $customerMail->envelope()->subject);
+        $this->assertStringNotContainsString('Pago Confirmado', $customerMail->envelope()->subject);
+        $this->assertStringContainsString('Pedido Apartado — Cobro en Tienda', $adminMail->envelope()->subject);
+    }
 }

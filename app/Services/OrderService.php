@@ -7,6 +7,7 @@ use App\Exceptions\InsufficientStockException;
 use App\Mail\OrderConfirmedCustomerMail;
 use App\Mail\OrderNotificationAdminMail;
 use App\Mail\OrderRefundedCustomerMail;
+use App\Mail\OrderStatusUpdatedCustomerMail;
 use App\Models\Coupon;
 use App\Models\Order;
 use App\Models\OrderItem;
@@ -527,6 +528,33 @@ class OrderService
             Log::warning('No se pudo enviar correo de notificación de reembolso', [
                 'order_number' => $order->order_number,
                 'refund_id' => $refund->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Notifica al cliente por correo cuando cambia el estado logístico de su pedido.
+     */
+    public function sendOrderStatusUpdatedEmail(Order $order): void
+    {
+        try {
+            if ($order->relationLoaded('items') === false && $order->exists) {
+                try {
+                    $order->loadMissing('items');
+                } catch (\Throwable) {
+                    // Offline / testing
+                }
+            }
+
+            if (! empty($order->customer_email)) {
+                Mail::to($order->customer_email, $order->customer_name)
+                    ->send(new OrderStatusUpdatedCustomerMail($order));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo enviar correo de actualización logística', [
+                'order_number' => $order->order_number,
+                'order_status' => $order->order_status,
                 'error' => $e->getMessage(),
             ]);
         }

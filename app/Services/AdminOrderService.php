@@ -274,6 +274,7 @@ class AdminOrderService
         ?string $notes = null,
         ?string $trackingCarrier = null,
         ?string $trackingNumber = null,
+        bool $notifyCustomer = true,
     ): Order {
         if (! in_array($newStatus, Order::allOrderStatuses(), true)) {
             throw new \InvalidArgumentException("Estado de pedido «{$newStatus}» no válido.");
@@ -283,13 +284,22 @@ class AdminOrderService
             throw new \InvalidArgumentException("El estado «{$newStatus}» no aplica para la modalidad de entrega de este pedido.");
         }
 
+        $previousStatus = $order->order_status;
+
         // Si se cancela la orden, delegamos a OrderService para que restituya el stock si estaba pagada o apartada
         if ($newStatus === Order::STATUS_CANCELLED) {
+            $wasCancelled = $order->isCancelled();
             $reason = $notes !== null && trim($notes) !== ''
                 ? trim($notes)
                 : 'Cancelado desde panel de administración';
 
-            return $this->orderService->cancelOrder($order, $reason);
+            $cancelledOrder = $this->orderService->cancelOrder($order, $reason);
+
+            if ($notifyCustomer && ! $wasCancelled) {
+                $this->orderService->sendOrderStatusUpdatedEmail($cancelledOrder);
+            }
+
+            return $cancelledOrder;
         }
 
         $order->order_status = $newStatus;
@@ -312,7 +322,13 @@ class AdminOrderService
         $order->metadata = $metadata;
         $order->save();
 
-        return $order->fresh();
+        $updatedOrder = $order->fresh();
+
+        if ($notifyCustomer && $previousStatus !== $newStatus && $newStatus !== Order::STATUS_PENDING) {
+            $this->orderService->sendOrderStatusUpdatedEmail($updatedOrder);
+        }
+
+        return $updatedOrder;
     }
 
     /**

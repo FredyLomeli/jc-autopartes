@@ -22,9 +22,12 @@ class OrderConfirmedCustomerMail extends Mailable
     public function envelope(): Envelope
     {
         $businessName = (string) config('business.name', 'JC Autopartes');
+        $subject = ($this->order->isCashOnPickup() && ! $this->order->isPaid())
+            ? "¡Pedido Apartado! Pago en efectivo al recoger — Orden {$this->order->order_number} en {$businessName}"
+            : "¡Pago Confirmado! Tu orden {$this->order->order_number} en {$businessName}";
 
         return new Envelope(
-            subject: "¡Pago Confirmado! Tu orden {$this->order->order_number} en {$businessName}",
+            subject: $subject,
             replyTo: [
                 new Address((string) config('business.email', 'jcautopartes.mx@gmail.com'), $businessName),
             ]

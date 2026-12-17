@@ -21,8 +21,12 @@ class OrderNotificationAdminMail extends Mailable
 
     public function envelope(): Envelope
     {
+        $subject = ($this->order->isCashOnPickup() && ! $this->order->isPaid())
+            ? "🏪 [Pedido Apartado — Cobro en Tienda] Orden {$this->order->order_number} — Apartar refacción"
+            : "🚨 [Nueva Venta Web] Orden {$this->order->order_number} — Preparar refacción";
+
         return new Envelope(
-            subject: "🚨 [Nueva Venta Web] Orden {$this->order->order_number} — Preparar refacción",
+            subject: $subject,
             replyTo: [
                 new Address($this->order->customer_email, $this->order->customer_name),
             ]
