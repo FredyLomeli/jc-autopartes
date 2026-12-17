@@ -35,14 +35,15 @@ Schedule::command('queue:work --stop-when-empty --max-time=50')
     ->everyMinute()
     ->withoutOverlapping();
 
-// 2. Sincronización incremental periódica con Mercado Libre (cada 2 horas)
+// 2. Conciliación completa diaria con Mercado Libre (02:00 AM hora México, antes del respaldo de las 03:00 AM)
 Schedule::job(new SyncMercadoLibreIncrementalJob(
     limit: 50,
     status: 'active',
     autoContinue: true,
     remainingStatuses: ['paused'],
 ))
-    ->everyTwoHours()
+    ->dailyAt('02:00')
+    ->timezone('America/Mexico_City')
     ->withoutOverlapping();
 
 Schedule::job(new SyncMercadoLibreOrdersJob(maxPages: 4, limit: 50))

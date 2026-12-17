@@ -6,6 +6,13 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-17 15:53` — Cambio de conciliación completa ML a 1 vez al día (`02:00 AM` hora México)
+- **Decisión:** Cambiar la frecuencia de `SyncMercadoLibreIncrementalJob` (`active` + `paused`) de `everyTwoHours()` (12 barridos/día) a `dailyAt('02:00')->timezone('America/Mexico_City')`, manteniendo los webhooks (`items`, `orders_v2`) en tiempo real y `SyncMercadoLibreOrdersJob` cada 1 hora.
+- **Por qué:** Un barrido de `10,115` publicaciones consume ~700–800 peticiones `GET` cada vez (~9,000+/día cada 2h), compitiendo con la operación diurna del cliente. Con **54 webhooks reales** ya comprobados en el arranque (`47 items` + `7 orders_v2`), el tiempo real cubre la operación del día y la conciliación a las `02:00 AM` (`America/Mexico_City`, considerando que el contenedor usa `UTC`) garantiza que toda actualización pendiente quede lista antes del respaldo diario de las `03:00 AM`. Se monitoreará la cantidad de webhooks diarios y los hallazgos de las `02:00 AM` para validar que la cobertura sea completa.
+- **Archivos clave:** `routes/console.php`, `docs/estado_actual_y_pendientes.md`.
+
+---
+
 ### `2026-12-17 15:08` — Retiro del botón masivo en Artículos, candado mutuo y workers continuos en Docker
 - **Decisión:**
   1. Retirar el botón **«Sincronizar Lotes ML»** de `/admin/articulos` y sustituirlo por el badge **«ML Automático»**.
