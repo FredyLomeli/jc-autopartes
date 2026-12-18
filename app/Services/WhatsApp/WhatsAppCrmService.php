@@ -9,8 +9,10 @@ use App\Models\Order;
 use App\Models\User;
 use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
+use App\Services\CompanySettingService;
 use App\Services\CustomerDirectoryService;
 use App\Services\PriceService;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -21,6 +23,7 @@ class WhatsAppCrmService
         private readonly WhatsAppChannel $channel,
         private readonly CustomerDirectoryService $customerDirectory,
         private readonly PriceService $priceService,
+        private readonly CompanySettingService $settings,
     ) {}
 
     public function normalizePhone(?string $phone): ?string
@@ -108,15 +111,39 @@ class WhatsAppCrmService
         string $body,
         ?string $senderName = null,
         ?string $preferredArea = null,
-        bool $isSimulated = true,
-        array $payload = []
+        ?bool $isSimulated = null,
+        array $payload = [],
+        ?string $externalMessageId = null,
+        ?Carbon $receivedAt = null
     ): WhatsAppConversation {
         $cleanBody = trim($body);
         if ($cleanBody === '') {
             throw new \InvalidArgumentException('El mensaje entrante no puede estar vacío.');
         }
 
-        return DB::transaction(function () use ($rawPhone, $cleanBody, $senderName, $preferredArea, $isSimulated, $payload) {
+        if ($externalMessageId !== null && $externalMessageId !== '') {
+            $existing = WhatsAppMessage::query()
+                ->where('external_message_id', $externalMessageId)
+                ->first();
+
+            if ($existing) {
+                return $existing->conversation->fresh(['customer', 'assignedUser', 'messages.sender']);
+            }
+        }
+
+        $effectiveSimulated = $isSimulated ?? $this->settings->getWhatsAppConfig()['is_simulated'];
+        $timestamp = $receivedAt ?? now();
+
+        $conversation = DB::transaction(function () use (
+            $rawPhone,
+            $cleanBody,
+            $senderName,
+            $preferredArea,
+            $effectiveSimulated,
+            $payload,
+            $externalMessageId,
+            $timestamp
+        ) {
             $customer = $this->findOrCreateCustomerByPhone($rawPhone, $senderName);
             $phone = (string) $customer->normalized_phone;
 
@@ -136,7 +163,7 @@ class WhatsAppCrmService
                     'status' => WhatsAppConversation::STATUS_OPEN,
                     'assigned_area' => $targetArea,
                     'unread_count' => 0,
-                    'is_simulated' => $isSimulated,
+                    'is_simulated' => $effectiveSimulated,
                 ]);
             }
 
@@ -144,16 +171,19 @@ class WhatsAppCrmService
                 $this->autoAssignRoundRobin($conversation, $preferredArea ?: $conversation->assigned_area);
             }
 
-            $now = now();
+            $msgExternalId = ($externalMessageId !== null && $externalMessageId !== '')
+                ? $externalMessageId
+                : ($effectiveSimulated ? 'sim_in_' : 'wa_in_').Str::uuid();
+
             WhatsAppMessage::query()->create([
                 'conversation_id' => $conversation->id,
                 'direction' => WhatsAppMessage::DIRECTION_INBOUND,
                 'message_type' => WhatsAppMessage::TYPE_TEXT,
                 'body' => $cleanBody,
-                'external_message_id' => ($isSimulated ? 'sim_in_' : 'wa_in_').Str::uuid(),
-                'status' => $isSimulated ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_DELIVERED,
+                'external_message_id' => $msgExternalId,
+                'status' => $effectiveSimulated ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_DELIVERED,
                 'payload' => $payload !== [] ? $payload : null,
-                'sent_at' => $now,
+                'sent_at' => $timestamp,
             ]);
 
             $conversation->update([
@@ -163,14 +193,18 @@ class WhatsAppCrmService
                     : $conversation->status,
                 'assigned_area' => $preferredArea ?: ($conversation->assigned_area ?: $targetArea),
                 'last_message_preview' => Str::limit($cleanBody, 120),
-                'last_message_at' => $now,
-                'last_inbound_at' => $now,
+                'last_message_at' => $timestamp,
+                'last_inbound_at' => $timestamp,
                 'unread_count' => (int) $conversation->unread_count + 1,
-                'is_simulated' => $isSimulated,
+                'is_simulated' => $effectiveSimulated,
             ]);
 
-            return $conversation->fresh(['customer', 'assignedUser', 'messages.sender']);
+            return $conversation->fresh();
         });
+
+        $this->maybeSendAfterHoursAutoReply($conversation, $timestamp);
+
+        return $conversation->fresh(['customer', 'assignedUser', 'messages.sender']);
     }
 
     public function sendOutboundMessage(
@@ -189,7 +223,12 @@ class WhatsAppCrmService
             $messageType = WhatsAppMessage::TYPE_TEXT;
         }
 
-        return DB::transaction(function () use ($conversation, $sender, $cleanBody, $messageType, $templateName) {
+        $waConfig = $this->settings->getWhatsAppConfig();
+        if (! $waConfig['is_simulated'] && $messageType === WhatsAppMessage::TYPE_TEXT && ! $conversation->isWithin24HourWindow()) {
+            throw new \InvalidArgumentException('La ventana oficial de 24 horas de Meta cerró para este cliente. Selecciona y envía una plantilla aprobada.');
+        }
+
+        return DB::transaction(function () use ($conversation, $sender, $cleanBody, $messageType, $templateName, $waConfig) {
             $now = now();
 
             if ($messageType === WhatsAppMessage::TYPE_NOTE) {
@@ -223,9 +262,14 @@ class WhatsAppCrmService
                 ])
                 : $this->channel->sendTextMessage($conversation->phone, $cleanBody);
 
+            $meta = $this->channel->lastDispatchMetadata();
+            $isSimulatedDispatch = (bool) ($meta['simulated'] ?? $waConfig['is_simulated']);
+
             $status = $delivered
-                ? ($conversation->is_simulated ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_SENT)
+                ? ($isSimulatedDispatch ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_SENT)
                 : WhatsAppMessage::STATUS_FAILED;
+
+            $externalId = $meta['external_message_id'] ?? (($isSimulatedDispatch ? 'sim_out_' : 'wa_out_').Str::uuid());
 
             $message = WhatsAppMessage::query()->create([
                 'conversation_id' => $conversation->id,
@@ -233,9 +277,14 @@ class WhatsAppCrmService
                 'message_type' => $messageType,
                 'body' => $cleanBody,
                 'template_name' => $templateCode,
-                'external_message_id' => ($conversation->is_simulated ? 'sim_out_' : 'wa_out_').Str::uuid(),
+                'external_message_id' => $externalId,
                 'status' => $status,
                 'sender_user_id' => $sender->id,
+                'payload' => [
+                    'simulated' => $isSimulatedDispatch,
+                    'error' => $meta['error'] ?? null,
+                    'response' => $meta['payload'] ?? [],
+                ],
                 'sent_at' => $now,
             ]);
 
@@ -243,6 +292,7 @@ class WhatsAppCrmService
                 'last_message_preview' => Str::limit($cleanBody, 120),
                 'last_message_at' => $now,
                 'unread_count' => 0,
+                'is_simulated' => $isSimulatedDispatch,
             ];
 
             if (! $conversation->assigned_user_id) {
@@ -254,6 +304,116 @@ class WhatsAppCrmService
 
             return $message->fresh('sender');
         });
+    }
+
+    /**
+     * Actualiza el estado de entrega/lectura de un mensaje saliente desde el webhook de Meta Cloud API.
+     *
+     * @param  array<string, mixed>  $rawStatus
+     */
+    public function updateMessageStatusFromWebhook(string $externalMessageId, string $status, array $rawStatus = []): ?WhatsAppMessage
+    {
+        $cleanId = trim($externalMessageId);
+        if ($cleanId === '') {
+            return null;
+        }
+
+        $message = WhatsAppMessage::query()
+            ->where('external_message_id', $cleanId)
+            ->first();
+
+        if (! $message) {
+            return null;
+        }
+
+        $normalized = match (strtolower(trim($status))) {
+            'sent' => WhatsAppMessage::STATUS_SENT,
+            'delivered' => WhatsAppMessage::STATUS_DELIVERED,
+            'read' => WhatsAppMessage::STATUS_READ,
+            'failed' => WhatsAppMessage::STATUS_FAILED,
+            default => null,
+        };
+
+        if ($normalized === null) {
+            return $message;
+        }
+
+        $rank = [
+            WhatsAppMessage::STATUS_QUEUED => 1,
+            WhatsAppMessage::STATUS_SENT => 2,
+            WhatsAppMessage::STATUS_DELIVERED => 3,
+            WhatsAppMessage::STATUS_READ => 4,
+            WhatsAppMessage::STATUS_FAILED => 5,
+        ];
+
+        $currentRank = $rank[$message->status] ?? 0;
+        $nextRank = $rank[$normalized] ?? 0;
+
+        if ($nextRank > $currentRank || $normalized === WhatsAppMessage::STATUS_FAILED) {
+            $payload = is_array($message->payload) ? $message->payload : [];
+            $payload['webhook_status'] = $rawStatus;
+
+            $message->update([
+                'status' => $normalized,
+                'payload' => $payload,
+            ]);
+        }
+
+        return $message->fresh();
+    }
+
+    private function maybeSendAfterHoursAutoReply(WhatsAppConversation $conversation, Carbon $referenceTime): void
+    {
+        $hoursConfig = $this->settings->getWhatsAppBusinessHoursConfig();
+        if (! $hoursConfig['enabled']) {
+            return;
+        }
+
+        $withinHours = $this->settings->isWithinWhatsAppBusinessHours($referenceTime);
+        $hasAvailableAgents = User::query()
+            ->where('is_active', true)
+            ->where('available_for_crm', true)
+            ->exists();
+
+        if ($withinHours && $hasAvailableAgents) {
+            return;
+        }
+
+        if ($conversation->last_auto_reply_at && $conversation->last_auto_reply_at->greaterThan($referenceTime->copy()->subHours(12))) {
+            return;
+        }
+
+        $reason = ! $withinHours ? 'after_hours' : 'no_available_agents';
+        $autoBody = str_replace('{catalog_url}', route('catalog.index'), $hoursConfig['message']);
+
+        $delivered = $this->channel->sendTextMessage($conversation->phone, $autoBody);
+        $meta = $this->channel->lastDispatchMetadata();
+        $isSimulatedDispatch = (bool) ($meta['simulated'] ?? true);
+
+        WhatsAppMessage::query()->create([
+            'conversation_id' => $conversation->id,
+            'direction' => WhatsAppMessage::DIRECTION_OUTBOUND,
+            'message_type' => WhatsAppMessage::TYPE_TEXT,
+            'body' => $autoBody,
+            'external_message_id' => $meta['external_message_id'] ?? (($isSimulatedDispatch ? 'sim_auto_' : 'wa_auto_').Str::uuid()),
+            'status' => $delivered
+                ? ($isSimulatedDispatch ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_SENT)
+                : WhatsAppMessage::STATUS_FAILED,
+            'sender_user_id' => null,
+            'payload' => [
+                'auto_reply' => true,
+                'reason' => $reason,
+                'error' => $meta['error'] ?? null,
+                'response' => $meta['payload'] ?? [],
+            ],
+            'sent_at' => now(),
+        ]);
+
+        $conversation->update([
+            'last_auto_reply_at' => $referenceTime,
+            'last_message_preview' => Str::limit('[Auto] '.$autoBody, 120),
+            'last_message_at' => now(),
+        ]);
     }
 
     public function assignConversation(
@@ -448,6 +608,9 @@ class WhatsAppCrmService
             $recentOrders = $webRecent->concat($mlRecent)->values()->all();
         }
 
+        $waConfig = $this->settings->getWhatsAppConfig();
+        $hoursConfig = $this->settings->getWhatsAppBusinessHoursConfig();
+
         return [
             'conversations' => $conversations->map(fn (WhatsAppConversation $conv) => $this->serializeConversationSummary($conv))->values()->all(),
             'activeConversation' => $activeConversation ? $this->serializeConversationDetail($activeConversation, $recentOrders) : null,
@@ -456,6 +619,13 @@ class WhatsAppCrmService
             'areas' => User::areaOptions(),
             'statuses' => WhatsAppConversation::statusOptions(),
             'templates' => $this->getAvailableTemplates(),
+            'whatsappStatus' => [
+                'mode' => $waConfig['mode'],
+                'is_simulated' => $waConfig['is_simulated'],
+                'has_credentials' => $waConfig['has_credentials'],
+                'within_business_hours' => $this->settings->isWithinWhatsAppBusinessHours(),
+                'after_hours_enabled' => $hoursConfig['enabled'],
+            ],
             'filters' => [
                 'scope' => $scope,
                 'status' => $status,
@@ -472,6 +642,11 @@ class WhatsAppCrmService
     public function getAvailableTemplates(): array
     {
         return [
+            [
+                'name' => 'hello_world',
+                'label' => 'hello_world (plantilla prueba Meta)',
+                'body' => 'Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta.',
+            ],
             [
                 'name' => 'quote_ready',
                 'label' => 'Cotización lista (plantilla)',
@@ -544,6 +719,8 @@ class WhatsAppCrmService
                 'template_name' => $msg->template_name,
                 'status' => $msg->status,
                 'status_label' => $this->messageStatusLabel($msg->status),
+                'is_auto_reply' => (bool) ($msg->payload['auto_reply'] ?? false),
+                'error_detail' => $msg->payload['error'] ?? null,
                 'sender_name' => $msg->sender?->name,
                 'sent_at_formatted' => ($msg->sent_at ?? $msg->created_at)?->format('d/m/Y H:i'),
             ])->values()->all(),

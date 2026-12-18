@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -111,6 +112,8 @@ class WhatsAppCrmAndRolesTest extends TestCase
 
     public function test_simulated_inbound_message_creates_customer_assigns_round_robin_and_records_replies(): void
     {
+        Carbon::setTestNow(Carbon::create(2026, 12, 18, 11, 0, 0, 'America/Mexico_City'));
+
         $admin = User::factory()->create([
             'role' => User::ROLE_ADMIN,
             'area' => User::AREA_ADMIN,
@@ -193,6 +196,8 @@ class WhatsAppCrmAndRolesTest extends TestCase
             'direction' => WhatsAppMessage::DIRECTION_INTERNAL,
             'message_type' => WhatsAppMessage::TYPE_NOTE,
         ]);
+
+        Carbon::setTestNow();
     }
 
     public function test_can_open_crm_conversation_from_existing_customer_and_reassign(): void

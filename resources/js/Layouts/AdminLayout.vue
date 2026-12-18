@@ -66,7 +66,7 @@ const mainNavItems = computed(() => [
         routeName: 'admin.crm.index',
         matchPrefix: '/admin/crm',
         exact: false,
-        badge: 'Simulado',
+        badge: page.props.business?.whatsapp_is_simulated === false ? 'En Vivo' : 'Simulado',
         module: 'crm',
     },
 ].filter((item) => canAccess(item.module)));

@@ -1,6 +1,6 @@
 # Estado Actual del Proyecto y Pendientes — JC Autopartes
 
-**Última actualización:** 18 de diciembre de 2026 (cierre Bloque E, Bloque G y Bloque F — Slices 1 y 2)  
+**Última actualización:** 18 de diciembre de 2026 (Bloque F — Slice 3 implementado, pestaña WhatsApp y CRM independiente)  
 **Rama activa:** `feat/meli-sync-real`  
 **Bitácora de acuerdos:** ver [registro_decisiones.md](registro_decisiones.md) para el detalle cronológico con fecha y motivo de cada decisión.
 
@@ -92,8 +92,11 @@
   - Tablero `/admin` segmentado (`AdminDashboardService`, `Dashboard.vue`) y `/admin/pedidos` (`OrderController`, `Orders/Index.vue`) ocultando totales globales de ventas e inventario para roles no administradores, más etiquetas de estado en español en ficha de clientes (`Customers/Show.vue`) y CRM.
 - **Mejora futura anotada para Slice 1 / Clientes (Backlog):** habilitar botón de eliminar cliente **únicamente** cuando el registro haya sido creado manualmente (`source_channel = manual`) y tenga `0` ventas/pedidos asociados (`orders_count === 0 && ml_orders_count === 0`).
 - **Mejora futura anotada para Dashboard / Equipo (Backlog):** agregar atribución individual de ventas por asesor y cálculo de comisiones por venta para mostrar a cada integrante sus totales individuales de venta y comisiones ganadas en sus KPIs personales (manteniendo ocultos los totales generales de la empresa).
-- **Slice 3 — Pendiente:** Integración real con Meta WhatsApp Cloud API (adaptador `MetaWhatsAppCloudChannel`, webhook oficial `GET`/`POST` con verificación de firma, selector Simulado/Real y parámetros en `/admin/ajustes`, envío/recepción y plantillas aprobadas).
-- **Pendiente inmediato del cliente:** definir el número único definitivo para el CRM (tentativamente WhatsApp Línea 1), completar verificación de Meta Business + aprobación de plantillas, y confirmar si avanzamos con Slice 3 (estructura Meta Cloud API lista para credenciales).
+- **Slice 3 — Meta WhatsApp Cloud API Real + Webhooks + Auto-Respuesta Fuera de Horario *(Código Completo — QA Simulado Aprobado; Pendiente QA en Vivo con Credenciales Meta)*:**
+  - Conmutador **Simulado / Meta Cloud API Real** en pestaña independiente **WhatsApp y CRM** de `/admin/ajustes` (`Settings/Index.vue`, `CompanySettingService`, `SettingController`), adaptador `MetaWhatsAppCloudChannel` + `WhatsAppChannelManager` (`config/services.php`), webhook oficial `GET`/`POST /api/webhooks/whatsapp` (`WhatsAppWebhookController` con firma `X-Hub-Signature-256`, deduplicación por `wamid` y actualización `sent` → `delivered` → `read`/`failed`), regla estricta de ventana 24 h en modo real y **horario laboral configurable con auto-respuesta de ausencia** (`last_auto_reply_at`, candado de 12 h por conversación + `{catalog_url}`).
+  - *Nota operativa acordada:* al conectar el número directo en Cloud API propia deja de abrirse en la app móvil tradicional (a menos que en el futuro se contrate un BSP oficial con *Coexistencia*); por ello la operación se apoya en el CRM web, auto-respuesta de horario y alertas push en Slice 4.
+- **Slice 4 — Pendiente:** **Notificaciones Push Web personalizadas por usuario (PWA / VAPID)** al asignar conversación + contador en vivo y aviso sonoro opcional en el menú lateral del panel `/admin`.
+- **Pendiente inmediato del usuario/cliente:** completar configuración de WhatsApp en la app de prueba `jc-autopartes` (`1170687595677475`) desde PC (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`) para QA en vivo del webhook y mensajes reales; luego definir número único definitivo y verificación Meta Business del cliente.
 
 ### Bloque G — Ajustes Visuales en Portada y Video YouTube Institucional *(Completado — QA Aprobado)*
 1. **Video de YouTube en portada (`home.blade.php`) + liga editable en `/admin/ajustes`:**

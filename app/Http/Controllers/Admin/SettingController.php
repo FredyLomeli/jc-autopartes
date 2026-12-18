@@ -66,6 +66,18 @@ class SettingController extends Controller
         $settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE] = $mlPublishConfig['default_listing_type'];
         $settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL] = (string) ($settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL] ?? '');
 
+        $whatsappConfig = $this->settingService->getWhatsAppConfig();
+        $whatsappHours = $this->settingService->getWhatsAppBusinessHoursConfig();
+        $settings[CompanySettingService::KEY_WHATSAPP_MODE] = $whatsappConfig['mode'];
+        $settings[CompanySettingService::KEY_WHATSAPP_PHONE_NUMBER_ID] = $whatsappConfig['phone_number_id'];
+        $settings[CompanySettingService::KEY_WHATSAPP_WABA_ID] = $whatsappConfig['waba_id'];
+        $settings[CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_ENABLED] = $whatsappHours['enabled'] ? '1' : '0';
+        $settings[CompanySettingService::KEY_WHATSAPP_BUSINESS_DAYS] = implode(',', $whatsappHours['days']);
+        $settings[CompanySettingService::KEY_WHATSAPP_HOURS_START] = $whatsappHours['start'];
+        $settings[CompanySettingService::KEY_WHATSAPP_HOURS_END] = $whatsappHours['end'];
+        $settings[CompanySettingService::KEY_WHATSAPP_SAT_END] = $whatsappHours['sat_end'];
+        $settings[CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_MESSAGE] = $whatsappHours['message'];
+
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
 
@@ -103,6 +115,16 @@ class SettingController extends Controller
                 'last_processed_count' => (int) ($diagnosticReport['resumen']['total_procesados_acumulados'] ?? 0),
             ],
             'mercadopagoStatus' => $mpStatus,
+            'whatsappStatus' => [
+                'mode' => $whatsappConfig['mode'],
+                'is_simulated' => $whatsappConfig['is_simulated'],
+                'has_credentials' => $whatsappConfig['has_credentials'],
+                'has_app_secret' => $whatsappConfig['has_app_secret'],
+                'has_verify_token' => $whatsappConfig['has_verify_token'],
+                'graph_version' => $whatsappConfig['graph_version'],
+                'webhook_url' => $whatsappConfig['webhook_url'],
+                'within_business_hours' => $this->settingService->isWithinWhatsAppBusinessHours(),
+            ],
         ]);
     }
 
@@ -131,6 +153,15 @@ class SettingController extends Controller
                     }
                 },
             ],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_MODE => ['nullable', 'in:simulated,meta_cloud'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_PHONE_NUMBER_ID => ['nullable', 'string', 'max:80'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_WABA_ID => ['nullable', 'string', 'max:80'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_ENABLED => ['nullable'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_BUSINESS_DAYS => ['nullable', 'string', 'max:40'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_HOURS_START => ['nullable', 'date_format:H:i'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_HOURS_END => ['nullable', 'date_format:H:i'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_SAT_END => ['nullable', 'date_format:H:i'],
+            'settings.' . CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_MESSAGE => ['nullable', 'string', 'max:1200'],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -210,9 +241,47 @@ class SettingController extends Controller
             unset($settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL]);
         }
 
+        $this->persistWhatsAppSettings($settings);
+
         $this->settingService->updateMany($settings);
 
         return back()->with('success', 'Los datos e información de la empresa se actualizaron correctamente.');
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     */
+    private function persistWhatsAppSettings(array &$settings): void
+    {
+        $defs = [
+            CompanySettingService::KEY_WHATSAPP_MODE => ['string', 'Modo de operación CRM WhatsApp'],
+            CompanySettingService::KEY_WHATSAPP_PHONE_NUMBER_ID => ['string', 'Phone Number ID de Meta Cloud API'],
+            CompanySettingService::KEY_WHATSAPP_WABA_ID => ['string', 'WhatsApp Business Account ID (WABA)'],
+            CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_ENABLED => ['boolean', 'Auto-respuesta fuera de horario CRM'],
+            CompanySettingService::KEY_WHATSAPP_BUSINESS_DAYS => ['string', 'Días laborales CRM WhatsApp'],
+            CompanySettingService::KEY_WHATSAPP_HOURS_START => ['string', 'Hora apertura CRM WhatsApp'],
+            CompanySettingService::KEY_WHATSAPP_HOURS_END => ['string', 'Hora cierre Lun-Vie CRM WhatsApp'],
+            CompanySettingService::KEY_WHATSAPP_SAT_END => ['string', 'Hora cierre Sábado CRM WhatsApp'],
+            CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_MESSAGE => ['textarea', 'Mensaje automático fuera de horario CRM'],
+        ];
+
+        foreach ($defs as $key => [$type, $label]) {
+            if (! array_key_exists($key, $settings)) {
+                continue;
+            }
+
+            $val = $key === CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_ENABLED
+                ? (filter_var($settings[$key], FILTER_VALIDATE_BOOL) ? '1' : '0')
+                : trim((string) ($settings[$key] ?? ''));
+
+            $this->settingService->set($key, $val, [
+                'group' => 'whatsapp',
+                'type' => $type,
+                'label' => $label,
+            ]);
+
+            unset($settings[$key]);
+        }
     }
 
     /**

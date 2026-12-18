@@ -6,6 +6,25 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-18 16:29` — Avance Bloque F (Slice 3): Meta WhatsApp Cloud API, Webhooks, Pestaña WhatsApp y CRM, y Auto-respuesta Fuera de Horario
+- **Contexto:** Se implementó la integración oficial con Meta WhatsApp Cloud API junto con el horario laboral configurable, dejando todo operativo en modo simulado mientras se generan las credenciales de prueba en la app Meta `jc-autopartes` (`1170687595677475`) desde PC.
+- **Cambios principales:**
+  - Configuración `services.whatsapp` en `config/services.php`, contrato ampliado `WhatsAppChannel::lastDispatchMetadata()`, `MetaWhatsAppCloudChannel` (Graph API `v21.0`) y `WhatsAppChannelManager` alternando dinámicamente entre `SimulatedWhatsAppChannel` y `MetaWhatsAppCloudChannel`.
+  - Migración `2026_12_18_000004_add_last_auto_reply_at_to_whatsapp_conversations_table` y candado de 12 h en `WhatsAppCrmService` para auto-respuesta fuera de horario o sin asesores CRM disponibles (incluyendo `{catalog_url}`), además de restricción estricta de ventana 24 h en modo real y actualización de estados vía webhook.
+  - Endpoints públicos `GET` (verify token) y `POST` (HMAC `X-Hub-Signature-256`, deduplicación por `wamid`, ingesta de mensajes y `statuses`) en `WhatsAppWebhookController` + `routes/api.php`.
+  - Pestaña independiente **WhatsApp y CRM** en `/admin/ajustes` (`Settings/Index.vue`, `SettingController`, `CompanySettingService`), badge dinámico (`Simulado` / `En Vivo`) en `AdminLayout.vue` / `HandleInertiaRequests.php` y soporte de modos en `WhatsApp/Index.vue`.
+- **Validación técnica:** `npm run build` (`built in 8.38s`) y PHPUnit (`WhatsAppMetaWebhookTest` y `CompanySettingServiceTest`: `8 passed, 45 assertions` tras la separación de pestaña; corrida completa previa de Slice 3: `41 passed, 330 assertions`).
+
+---
+
+### `2026-12-18 09:56` — Acuerdos de operación WhatsApp Cloud API (Slices 3 y 4)
+- **Contexto:** Al revisar los requisitos de Meta Business para conectar WhatsApp Cloud API, se aclaró que una conexión directa propia sin BSP intermediario migra el número fuera de la app móvil tradicional (salvo esquemas con BSP vía *Coexistencia* que cobran intermediación).
+- **Acuerdos de producto aprobados para no perder mensajes ni atención:**
+  1. **Slice 3 (Meta Cloud API + Horario laboral con auto-respuesta):** construir `MetaWhatsAppCloudChannel`, webhook `GET`/`POST /api/webhooks/whatsapp` (firma HMAC `X-Hub-Signature-256` y actualización de estados por `wamid`), selector Simulado/Real en `/admin/ajustes`, regla de ventana 24 h en modo real y **horario laboral configurable** con respuesta automática de ausencia (máximo 1 vez cada 12 h por conversación, incluyendo enlace directo a `/refacciones`).
+  2. **Slice 4 (Notificaciones Push Web por asesor):** agregar suscripción **Web Push (VAPID / PWA)** por usuario para notificar en móvil/escritorio exclusivamente al asesor asignado cuando entra un chat, junto con badge de no leídos en vivo en `AdminLayout.vue`.
+
+---
+
 ### `2026-12-18 09:42` — Cierre de Bloque F (Slice 2): Equipo/Roles, Tablero Personalizado y CRM WhatsApp Simulado
 - **Contexto:** Se completó y aprobó en QA la segunda fase del módulo CRM y control interno de equipo, incluyendo ajustes operativos solicitados durante las pruebas.
 - **Cambios principales:**

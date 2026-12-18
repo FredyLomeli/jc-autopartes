@@ -28,6 +28,7 @@ class WhatsAppConversation extends Model
         'last_message_preview',
         'last_message_at',
         'last_inbound_at',
+        'last_auto_reply_at',
         'unread_count',
         'is_simulated',
     ];
@@ -37,6 +38,7 @@ class WhatsAppConversation extends Model
         return [
             'last_message_at' => 'datetime',
             'last_inbound_at' => 'datetime',
+            'last_auto_reply_at' => 'datetime',
             'unread_count' => 'integer',
             'is_simulated' => 'boolean',
         ];

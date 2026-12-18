@@ -63,6 +63,19 @@ const props = defineProps({
             webhook_url: '',
         }),
     },
+    whatsappStatus: {
+        type: Object,
+        default: () => ({
+            mode: 'simulated',
+            is_simulated: true,
+            has_credentials: false,
+            has_app_secret: false,
+            has_verify_token: false,
+            graph_version: 'v21.0',
+            webhook_url: '',
+            within_business_hours: true,
+        }),
+    },
 });
 
 const activeTab = ref('general');
@@ -241,6 +254,48 @@ const previewMlPrice = () => {
     const ml = (900 * 1.16) / divisor;
     return ml.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
+
+const whatsappDayOptions = [
+    { id: 1, label: 'Lun' },
+    { id: 2, label: 'Mar' },
+    { id: 3, label: 'Mié' },
+    { id: 4, label: 'Jue' },
+    { id: 5, label: 'Vie' },
+    { id: 6, label: 'Sáb' },
+    { id: 7, label: 'Dom' },
+];
+
+const selectedWhatsappDays = computed(() => {
+    const raw = String(form.settings.whatsapp_business_days || '1,2,3,4,5,6');
+    return raw
+        .split(',')
+        .map((v) => Number(v.trim()))
+        .filter((n) => n >= 1 && n <= 7);
+});
+
+const toggleWhatsappDay = (dayId) => {
+    const set = new Set(selectedWhatsappDays.value);
+    if (set.has(dayId)) {
+        set.delete(dayId);
+    } else {
+        set.add(dayId);
+    }
+    form.settings.whatsapp_business_days = Array.from(set).sort((a, b) => a - b).join(',');
+};
+
+const whatsappWebhookCopied = ref(false);
+const copyWhatsappWebhook = async () => {
+    if (!props.whatsappStatus?.webhook_url) return;
+    try {
+        await navigator.clipboard.writeText(props.whatsappStatus.webhook_url);
+        whatsappWebhookCopied.value = true;
+        setTimeout(() => {
+            whatsappWebhookCopied.value = false;
+        }, 2000);
+    } catch {
+        whatsappWebhookCopied.value = false;
+    }
+};
 </script>
 
 <template>
@@ -327,6 +382,16 @@ const previewMlPrice = () => {
                     class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
                     Mercado Pago y MSI
+                </button>
+                <button
+                    type="button"
+                    @click="activeTab = 'whatsapp'"
+                    :class="activeTab === 'whatsapp'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
+                >
+                    WhatsApp y CRM
                 </button>
                 <button
                     type="button"
@@ -1155,6 +1220,189 @@ const previewMlPrice = () => {
                     >
                         Desvincular Cuenta MP
                     </button>
+                </div>
+            </div>
+
+            <!-- INTEGRACIÓN WHATSAPP CLOUD API (META) + HORARIO CRM -->
+            <div v-show="activeTab === 'whatsapp'" class="bg-white rounded-base border border-gray-200 p-6 shadow-sm space-y-5">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+                    <div>
+                        <h2 class="text-base font-bold text-dark">WhatsApp Cloud API (Meta) y Horario CRM</h2>
+                        <p class="text-xs text-gray-500">
+                            Alterna entre modo simulado para pruebas internas y Meta Cloud API oficial para recibir/enviar mensajes reales en <code>/admin/crm</code>.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <span
+                            :class="!whatsappStatus.is_simulated ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ !whatsappStatus.is_simulated ? 'Meta Cloud API En Vivo' : 'Modo Simulado Activo' }}
+                        </span>
+                        <span
+                            :class="whatsappStatus.within_business_hours ? 'bg-sky-100 text-sky-800' : 'bg-gray-100 text-gray-700'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ whatsappStatus.within_business_hours ? 'Dentro de horario' : 'Fuera de horario' }}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                        <label for="wa-mode" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Modo de Operación
+                        </label>
+                        <select
+                            id="wa-mode"
+                            v-model="form.settings.whatsapp_mode"
+                            class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                        >
+                            <option value="simulated">Simulado (Pruebas sin Meta)</option>
+                            <option value="meta_cloud">Meta Cloud API (Producción / Sandbox)</option>
+                        </select>
+                        <p class="text-[11px] text-gray-500 mt-1">
+                            Si falta el token en <code>.env</code>, el sistema permanece seguro en modo simulado.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label for="wa-phone-id" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Phone Number ID (Meta)
+                        </label>
+                        <input
+                            id="wa-phone-id"
+                            v-model="form.settings.whatsapp_phone_number_id"
+                            type="text"
+                            placeholder="Ej. 123456789012345"
+                            class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+
+                    <div>
+                        <label for="wa-waba-id" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            WABA ID (Cuenta WhatsApp Business)
+                        </label>
+                        <input
+                            id="wa-waba-id"
+                            v-model="form.settings.whatsapp_waba_id"
+                            type="text"
+                            placeholder="Ej. 987654321098765"
+                            class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                </div>
+
+                <div class="rounded-base bg-surface border border-border p-3.5 text-xs space-y-2">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <span class="block text-[10px] font-bold uppercase text-gray-500">Webhook URL oficial para Meta for Developers</span>
+                            <code class="font-mono text-dark break-all">{{ whatsappStatus.webhook_url }}</code>
+                        </div>
+                        <button
+                            type="button"
+                            @click="copyWhatsappWebhook"
+                            class="px-3 py-1.5 rounded-base border border-border bg-white hover:bg-gray-100 text-[11px] font-bold text-dark shrink-0"
+                        >
+                            {{ whatsappWebhookCopied ? '¡Copiada!' : 'Copiar URL' }}
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap gap-3 text-[11px] text-gray-600 pt-1 border-t border-border/70">
+                        <span>Access Token (<code>.env</code>): <strong :class="whatsappStatus.has_credentials ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_credentials ? 'Configurado' : 'Pendiente' }}</strong></span>
+                        <span>Verify Token (<code>.env</code>): <strong :class="whatsappStatus.has_verify_token ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_verify_token ? 'Configurado' : 'Pendiente' }}</strong></span>
+                        <span>App Secret HMAC (<code>.env</code>): <strong :class="whatsappStatus.has_app_secret ? 'text-emerald-700' : 'text-gray-500'">{{ whatsappStatus.has_app_secret ? 'Activo' : 'Opcional (sin firma)' }}</strong></span>
+                    </div>
+                </div>
+
+                <!-- Horario laboral y auto-respuesta fuera de horario -->
+                <div class="pt-4 border-t border-gray-200 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-extrabold text-dark">Horario Laboral y Auto-Respuesta de Ausencia</h3>
+                            <p class="text-xs text-gray-500">
+                                Si llega un mensaje fuera de horario (o sin asesores disponibles en CRM), se envía una respuesta automática 1 vez cada 12 h por cliente.
+                            </p>
+                        </div>
+                        <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-base border border-border bg-surface text-xs font-bold text-dark cursor-pointer">
+                            <input
+                                v-model="form.settings.whatsapp_after_hours_enabled"
+                                type="checkbox"
+                                true-value="1"
+                                false-value="0"
+                                class="rounded border-gray-300 text-primary focus:ring-primary"
+                            />
+                            <span>Activar auto-respuesta</span>
+                        </label>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                        <div class="lg:col-span-6">
+                            <span class="block text-xs font-bold text-gray-700 uppercase mb-1.5">Días de atención (hora Centro MX)</span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    v-for="day in whatsappDayOptions"
+                                    :key="day.id"
+                                    type="button"
+                                    @click="toggleWhatsappDay(day.id)"
+                                    :class="selectedWhatsappDays.includes(day.id)
+                                        ? 'bg-dark text-white border-dark'
+                                        : 'bg-surface text-gray-600 border-border hover:text-dark'"
+                                    class="px-3 py-1.5 rounded-base border text-xs font-bold transition-colors"
+                                >
+                                    {{ day.label }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="lg:col-span-2">
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Apertura</label>
+                            <input
+                                v-model="form.settings.whatsapp_hours_start"
+                                type="time"
+                                class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div class="lg:col-span-2">
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Cierre Lun–Vie</label>
+                            <input
+                                v-model="form.settings.whatsapp_hours_end"
+                                type="time"
+                                class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div class="lg:col-span-2">
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Cierre Sábado</label>
+                            <input
+                                v-model="form.settings.whatsapp_sat_end"
+                                type="time"
+                                class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Mensaje automático fuera de horario (puedes usar <code>{catalog_url}</code> para insertar el enlace al catálogo)
+                        </label>
+                        <textarea
+                            v-model="form.settings.whatsapp_after_hours_message"
+                            rows="3"
+                            class="w-full rounded-base border-gray-300 text-xs sm:text-sm focus:border-primary focus:ring-primary"
+                        ></textarea>
+                    </div>
+
+                    <div class="flex justify-end pt-2 border-t border-gray-100">
+                        <button
+                            type="button"
+                            @click="submit"
+                            :disabled="form.processing"
+                            class="px-5 py-2.5 bg-primary hover:bg-primary-dark text-dark font-bold text-xs sm:text-sm rounded-base shadow-sm transition disabled:opacity-50"
+                        >
+                            {{ form.processing ? 'Guardando...' : 'Guardar Configuración WhatsApp' }}
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

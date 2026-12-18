@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\CompanySettingService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -56,7 +57,17 @@ class HandleInertiaRequests extends Middleware
                 'name' => config('business.name', 'JC Autopartes'),
                 'city' => config('business.city', 'Tepatitlán de Morelos, Jalisco'),
                 'whatsapp_display' => config('business.whatsapp_display', '33 3166 5290'),
+                'whatsapp_is_simulated' => $this->resolveWhatsAppSimulatedFlag(),
             ],
         ];
+    }
+
+    private function resolveWhatsAppSimulatedFlag(): bool
+    {
+        try {
+            return app(CompanySettingService::class)->getWhatsAppConfig()['is_simulated'];
+        } catch (\Throwable) {
+            return true;
+        }
     }
 }

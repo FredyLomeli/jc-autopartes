@@ -3,7 +3,7 @@
 namespace App\Contracts;
 
 /**
- * Contrato base para mensajería oficial de WhatsApp (Meta Cloud API en Fase F).
+ * Contrato base para mensajería oficial de WhatsApp (Meta Cloud API o Simulado).
  */
 interface WhatsAppChannel
 {
@@ -18,4 +18,11 @@ interface WhatsAppChannel
      * @param  array<string, mixed>  $parameters
      */
     public function sendTemplateMessage(string $recipientPhone, string $templateName, array $parameters = []): bool;
+
+    /**
+     * Devuelve metadata del último envío (external_message_id, simulated, error, payload).
+     *
+     * @return array{external_message_id: ?string, simulated: bool, error: ?string, payload: array<string, mixed>}
+     */
+    public function lastDispatchMetadata(): array;
 }

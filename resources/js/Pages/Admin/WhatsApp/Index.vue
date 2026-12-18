@@ -2,7 +2,7 @@
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import InputError from '@/Components/InputError.vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
     conversations: {
@@ -33,10 +33,26 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    whatsappStatus: {
+        type: Object,
+        default: () => ({
+            mode: 'simulated',
+            is_simulated: true,
+            has_credentials: false,
+            within_business_hours: true,
+            after_hours_enabled: true,
+        }),
+    },
     filters: {
         type: Object,
         default: () => ({}),
     },
+});
+
+const requiresTemplateInRealMode = computed(() => {
+    return !props.whatsappStatus?.is_simulated
+        && props.activeConversation
+        && !props.activeConversation.within_24h_window;
 });
 
 const filterScope = ref(props.filters.scope ?? 'all');
@@ -73,7 +89,7 @@ watch(
         assignmentForm.status = conv?.status ?? 'open';
         messageForm.reset();
         messageForm.clearErrors();
-        messageForm.message_type = 'text';
+        messageForm.message_type = requiresTemplateInRealMode.value ? 'template' : 'text';
     }
 );
 
@@ -163,17 +179,27 @@ const statusBadgeClass = (status) => {
     <Head title="CRM WhatsApp — JC Autopartes" />
 
     <AdminLayout
-        title="Bandeja CRM WhatsApp (Simulado)"
-        subtitle="Atiende conversaciones vinculadas a tus clientes, reparte por área/asesor y valida el flujo antes de conectar Meta Cloud API."
+        :title="whatsappStatus.is_simulated ? 'Bandeja CRM WhatsApp (Simulado)' : 'Bandeja CRM WhatsApp (Meta Cloud API)'"
+        :subtitle="whatsappStatus.is_simulated
+            ? 'Atiende conversaciones vinculadas a tus clientes, reparte por área/asesor y valida el flujo antes de conectar Meta Cloud API.'
+            : 'Conectado a Meta Cloud API oficial. Ventana de 24 h y auto-respuesta de horario laboral habilitadas.'"
     >
         <template #actions>
-            <button
-                type="button"
-                @click="showSimulateModal = true"
-                class="px-4 py-2 rounded-base bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition-colors"
-            >
-                + Simular mensaje entrante
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+                <span
+                    :class="whatsappStatus.within_business_hours ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'"
+                    class="px-3 py-1.5 rounded-base text-xs font-bold"
+                >
+                    {{ whatsappStatus.within_business_hours ? 'En horario laboral' : 'Fuera de horario (auto-respuesta)' }}
+                </span>
+                <button
+                    type="button"
+                    @click="showSimulateModal = true"
+                    class="px-4 py-2 rounded-base bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition-colors"
+                >
+                    + Simular mensaje entrante
+                </button>
+            </div>
         </template>
 
         <!-- Barra de métricas rápidas -->
@@ -354,31 +380,44 @@ const statusBadgeClass = (status) => {
                                 <span>
                                     <template v-if="msg.direction === 'inbound'">Cliente (WhatsApp)</template>
                                     <template v-else-if="msg.direction === 'internal'">Nota Interna · {{ msg.sender_name || 'Equipo' }}</template>
+                                    <template v-else-if="msg.is_auto_reply">Auto-respuesta Horario · Sistema</template>
                                     <template v-else>{{ msg.sender_name || 'Asesor' }} · {{ msg.message_type === 'template' ? `Plantilla: ${msg.template_name}` : 'Texto' }}</template>
                                 </span>
                                 <span>{{ msg.sent_at_formatted }}</span>
                             </div>
                             <p class="whitespace-pre-line leading-relaxed text-xs sm:text-sm">{{ msg.body }}</p>
-                            <p v-if="msg.direction === 'outbound'" class="text-[10px] text-emerald-700 font-semibold mt-1 text-right">
+                            <p v-if="msg.direction === 'outbound'" :class="msg.status === 'failed' ? 'text-red-700' : 'text-emerald-700'" class="text-[10px] font-semibold mt-1 text-right">
                                 Estado: {{ msg.status_label || msg.status }}
+                                <span v-if="msg.error_detail" class="block font-normal">{{ msg.error_detail }}</span>
                             </p>
                         </div>
                     </div>
 
                     <!-- Formulario de respuesta -->
                     <form @submit.prevent="submitMessage" class="p-4 border-t border-border bg-white space-y-3">
+                        <div
+                            v-if="requiresTemplateInRealMode"
+                            class="p-2.5 rounded-base bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-semibold"
+                        >
+                            Ventana de 24 horas cerrada en Meta Cloud API: selecciona una <strong>Plantilla</strong> aprobada (o guarda una Nota interna).
+                        </div>
+
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="inline-flex rounded-base border border-border p-0.5 bg-surface text-xs font-bold">
                                 <button
                                     v-for="mode in [
-                                        { key: 'text', label: 'Mensaje' },
-                                        { key: 'template', label: 'Plantilla' },
-                                        { key: 'note', label: 'Nota interna' },
+                                        { key: 'text', label: 'Mensaje', disabled: requiresTemplateInRealMode },
+                                        { key: 'template', label: 'Plantilla', disabled: false },
+                                        { key: 'note', label: 'Nota interna', disabled: false },
                                     ]"
                                     :key="mode.key"
                                     type="button"
+                                    :disabled="mode.disabled"
                                     @click="messageForm.message_type = mode.key"
-                                    :class="messageForm.message_type === mode.key ? 'bg-dark text-white' : 'text-gray-600 hover:text-dark'"
+                                    :class="[
+                                        messageForm.message_type === mode.key ? 'bg-dark text-white' : 'text-gray-600 hover:text-dark',
+                                        mode.disabled ? 'opacity-40 cursor-not-allowed' : '',
+                                    ]"
                                     class="px-3 py-1 rounded transition-colors"
                                 >
                                     {{ mode.label }}
@@ -413,7 +452,9 @@ const statusBadgeClass = (status) => {
                                 :disabled="messageForm.processing"
                                 class="px-4 py-2 rounded-base bg-primary hover:bg-primary-hover text-white text-xs font-extrabold disabled:opacity-60"
                             >
-                                {{ messageForm.message_type === 'note' ? 'Guardar Nota Interna' : 'Enviar Respuesta Simulada' }}
+                                {{ messageForm.message_type === 'note'
+                                    ? 'Guardar Nota Interna'
+                                    : (whatsappStatus.is_simulated ? 'Enviar Respuesta Simulada' : 'Enviar por WhatsApp (Meta)') }}
                             </button>
                         </div>
                     </form>

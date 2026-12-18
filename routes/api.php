@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Webhooks\MercadoLibreWebhookController;
 use App\Http\Controllers\Webhooks\MercadoPagoWebhookController;
+use App\Http\Controllers\Webhooks\WhatsAppWebhookController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -18,3 +19,9 @@ Route::post('/webhooks/mercadopago', [MercadoPagoWebhookController::class, 'hand
 
 Route::post('/webhooks/mercadolibre', [MercadoLibreWebhookController::class, 'handle'])
     ->name('api.webhooks.mercadolibre');
+
+Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
+    ->name('api.webhooks.whatsapp.verify');
+
+Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
+    ->name('api.webhooks.whatsapp');

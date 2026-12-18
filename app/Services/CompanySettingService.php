@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\SiteSetting;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 class CompanySettingService
@@ -16,6 +17,28 @@ class CompanySettingService
     public const KEY_ML_DEFAULT_LISTING_TYPE = 'ml_default_listing_type';
 
     public const KEY_COMPANY_YOUTUBE_URL = 'company_youtube_url';
+
+    public const KEY_WHATSAPP_MODE = 'whatsapp_mode';
+
+    public const KEY_WHATSAPP_PHONE_NUMBER_ID = 'whatsapp_phone_number_id';
+
+    public const KEY_WHATSAPP_WABA_ID = 'whatsapp_waba_id';
+
+    public const KEY_WHATSAPP_AFTER_HOURS_ENABLED = 'whatsapp_after_hours_enabled';
+
+    public const KEY_WHATSAPP_BUSINESS_DAYS = 'whatsapp_business_days';
+
+    public const KEY_WHATSAPP_HOURS_START = 'whatsapp_hours_start';
+
+    public const KEY_WHATSAPP_HOURS_END = 'whatsapp_hours_end';
+
+    public const KEY_WHATSAPP_SAT_END = 'whatsapp_sat_end';
+
+    public const KEY_WHATSAPP_AFTER_HOURS_MESSAGE = 'whatsapp_after_hours_message';
+
+    public const WHATSAPP_MODE_SIMULATED = 'simulated';
+
+    public const WHATSAPP_MODE_META_CLOUD = 'meta_cloud';
 
     public const ML_LISTING_TYPE_CLASSIC = 'gold_special';
 
@@ -231,6 +254,156 @@ class CompanySettingService
         }
 
         Cache::forget(self::CACHE_KEY);
+    }
+
+    /**
+     * Obtiene la configuración activa de WhatsApp Cloud API (modo simulado vs Meta real).
+     *
+     * @return array{
+     *     mode: string,
+     *     is_simulated: bool,
+     *     phone_number_id: string,
+     *     waba_id: string,
+     *     graph_version: string,
+     *     access_token: string,
+     *     app_secret: string,
+     *     verify_token: string,
+     *     has_credentials: bool,
+     *     has_app_secret: bool,
+     *     has_verify_token: bool,
+     *     webhook_url: string
+     * }
+     */
+    public function getWhatsAppConfig(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $envDriver = (string) config('services.whatsapp.driver', self::WHATSAPP_MODE_SIMULATED);
+        $rawMode = trim((string) ($all[self::KEY_WHATSAPP_MODE] ?? $envDriver));
+        $mode = in_array($rawMode, [self::WHATSAPP_MODE_SIMULATED, self::WHATSAPP_MODE_META_CLOUD], true)
+            ? $rawMode
+            : self::WHATSAPP_MODE_SIMULATED;
+
+        $phoneNumberId = trim((string) (($all[self::KEY_WHATSAPP_PHONE_NUMBER_ID] ?? '') !== ''
+            ? $all[self::KEY_WHATSAPP_PHONE_NUMBER_ID]
+            : config('services.whatsapp.phone_number_id', '')));
+
+        $wabaId = trim((string) (($all[self::KEY_WHATSAPP_WABA_ID] ?? '') !== ''
+            ? $all[self::KEY_WHATSAPP_WABA_ID]
+            : config('services.whatsapp.business_account_id', '')));
+
+        $accessToken = trim((string) config('services.whatsapp.access_token', ''));
+        $appSecret = trim((string) config('services.whatsapp.app_secret', ''));
+        $verifyToken = trim((string) config('services.whatsapp.verify_token', ''));
+        $graphVersion = trim((string) config('services.whatsapp.graph_version', 'v21.0')) ?: 'v21.0';
+
+        $hasCredentials = $phoneNumberId !== '' && $accessToken !== '';
+
+        return [
+            'mode' => $mode,
+            'is_simulated' => $mode !== self::WHATSAPP_MODE_META_CLOUD || ! $hasCredentials,
+            'phone_number_id' => $phoneNumberId,
+            'waba_id' => $wabaId,
+            'graph_version' => $graphVersion,
+            'access_token' => $accessToken,
+            'app_secret' => $appSecret,
+            'verify_token' => $verifyToken,
+            'has_credentials' => $hasCredentials,
+            'has_app_secret' => $appSecret !== '',
+            'has_verify_token' => $verifyToken !== '',
+            'webhook_url' => url('/api/webhooks/whatsapp'),
+        ];
+    }
+
+    /**
+     * Obtiene configuración de horario laboral y auto-respuesta fuera de horario en CRM WhatsApp.
+     *
+     * @return array{
+     *     enabled: bool,
+     *     days: list<int>,
+     *     start: string,
+     *     end: string,
+     *     sat_end: string,
+     *     message: string
+     * }
+     */
+    public function getWhatsAppBusinessHoursConfig(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $enabled = filter_var($all[self::KEY_WHATSAPP_AFTER_HOURS_ENABLED] ?? '1', FILTER_VALIDATE_BOOL);
+
+        $rawDays = trim((string) ($all[self::KEY_WHATSAPP_BUSINESS_DAYS] ?? '1,2,3,4,5,6'));
+        $days = array_values(array_unique(array_filter(
+            array_map('intval', explode(',', $rawDays)),
+            fn (int $day) => $day >= 1 && $day <= 7
+        )));
+        if ($days === []) {
+            $days = [1, 2, 3, 4, 5, 6];
+        }
+
+        $start = $this->sanitizeTimeString($all[self::KEY_WHATSAPP_HOURS_START] ?? '09:00', '09:00');
+        $end = $this->sanitizeTimeString($all[self::KEY_WHATSAPP_HOURS_END] ?? '18:30', '18:30');
+        $satEnd = $this->sanitizeTimeString($all[self::KEY_WHATSAPP_SAT_END] ?? '14:00', '14:00');
+
+        $defaultMessage = "¡Hola! Gracias por escribir a JC Autopartes.\n"
+            ."Nuestro horario de atención es de Lunes a Viernes de {$start} a {$end} hrs y Sábados de {$start} a {$satEnd} hrs.\n"
+            ."Tu consulta ya quedó registrada para un asesor y te responderemos a primera hora.\n"
+            ."Mientras tanto puedes consultar piezas disponibles en: {catalog_url}";
+
+        $message = trim((string) ($all[self::KEY_WHATSAPP_AFTER_HOURS_MESSAGE] ?? ''));
+
+        return [
+            'enabled' => $enabled,
+            'days' => $days,
+            'start' => $start,
+            'end' => $end,
+            'sat_end' => $satEnd,
+            'message' => $message !== '' ? $message : $defaultMessage,
+        ];
+    }
+
+    /**
+     * Evalúa si la fecha/hora dada (America/Mexico_City) cae dentro del horario laboral configurado.
+     */
+    public function isWithinWhatsAppBusinessHours(?Carbon $at = null): bool
+    {
+        $config = $this->getWhatsAppBusinessHoursConfig();
+        $local = ($at ?? now())->copy()->timezone('America/Mexico_City');
+        $dayOfWeek = (int) $local->dayOfWeekIso; // 1 = Lunes .. 7 = Domingo
+
+        if (! in_array($dayOfWeek, $config['days'], true)) {
+            return false;
+        }
+
+        $currentMinutes = ((int) $local->format('H') * 60) + (int) $local->format('i');
+        $startMinutes = $this->timeToMinutes($config['start']);
+        $endTime = $dayOfWeek === 6 ? $config['sat_end'] : $config['end'];
+        $endMinutes = $this->timeToMinutes($endTime);
+
+        return $currentMinutes >= $startMinutes && $currentMinutes <= $endMinutes;
+    }
+
+    private function sanitizeTimeString(mixed $value, string $fallback): string
+    {
+        $clean = trim((string) $value);
+
+        return preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $clean) ? $clean : $fallback;
+    }
+
+    private function timeToMinutes(string $hhmm): int
+    {
+        [$h, $m] = array_map('intval', explode(':', $hhmm));
+
+        return ($h * 60) + $m;
     }
 
     /**

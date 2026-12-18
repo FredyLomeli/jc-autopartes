@@ -37,7 +37,7 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(
             \App\Contracts\WhatsAppChannel::class,
-            \App\Services\WhatsApp\SimulatedWhatsAppChannel::class
+            \App\Services\WhatsApp\WhatsAppChannelManager::class
         );
     }
 
