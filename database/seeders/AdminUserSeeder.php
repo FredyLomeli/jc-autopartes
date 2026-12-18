@@ -14,6 +14,10 @@ class AdminUserSeeder extends Seeder
             ['email' => 'admin@jcautopartes.mx'],
             [
                 'name' => 'Administrador JC Autopartes',
+                'role' => User::ROLE_ADMIN,
+                'area' => User::AREA_ADMIN,
+                'is_active' => true,
+                'available_for_crm' => true,
                 'password' => Hash::make('password'),
                 'email_verified_at' => now(),
             ]

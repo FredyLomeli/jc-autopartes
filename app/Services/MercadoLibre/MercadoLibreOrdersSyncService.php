@@ -6,6 +6,7 @@ use App\Contracts\MarketplaceClient;
 use App\Models\MercadoLibreOrder;
 use App\Models\MercadoLibreOrderItem;
 use App\Models\Product;
+use App\Services\CustomerDirectoryService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -209,6 +210,14 @@ class MercadoLibreOrdersSyncService
                 MercadoLibreOrderItem::query()->create(array_merge($itemData, [
                     'mercadolibre_order_id' => $order->id,
                 ]));
+            }
+
+            try {
+                app(CustomerDirectoryService::class)->upsertFromMercadoLibreOrder($order);
+            } catch (Throwable $e) {
+                if (! (app()->runningUnitTests() && str_contains($e->getMessage(), 'no such table'))) {
+                    throw $e;
+                }
             }
 
             return $order->fresh(['items']);

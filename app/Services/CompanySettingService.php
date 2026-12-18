@@ -15,6 +15,8 @@ class CompanySettingService
 
     public const KEY_ML_DEFAULT_LISTING_TYPE = 'ml_default_listing_type';
 
+    public const KEY_COMPANY_YOUTUBE_URL = 'company_youtube_url';
+
     public const ML_LISTING_TYPE_CLASSIC = 'gold_special';
 
     public const ML_LISTING_TYPE_PREMIUM = 'gold_pro';
@@ -150,6 +152,71 @@ class CompanySettingService
             'auto_publish_new_products' => $autoPublish,
             'default_listing_type' => $listingType,
         ];
+    }
+
+    /**
+     * Extrae el ID de 11 caracteres de una liga de YouTube (watch, youtu.be, shorts, live o embed).
+     */
+    public function extractYoutubeVideoId(?string $url = null): ?string
+    {
+        $raw = trim((string) ($url ?? $this->get(self::KEY_COMPANY_YOUTUBE_URL, '')));
+        if ($raw === '') {
+            return null;
+        }
+
+        $parsed = parse_url($raw);
+        if (! is_array($parsed) || empty($parsed['host'])) {
+            return null;
+        }
+
+        $host = strtolower((string) $parsed['host']);
+        $allowedHosts = [
+            'youtube.com',
+            'www.youtube.com',
+            'm.youtube.com',
+            'youtu.be',
+            'www.youtu.be',
+            'youtube-nocookie.com',
+            'www.youtube-nocookie.com',
+        ];
+
+        if (! in_array($host, $allowedHosts, true)) {
+            return null;
+        }
+
+        $path = trim((string) ($parsed['path'] ?? ''), '/');
+
+        if (str_contains($host, 'youtu.be')) {
+            $candidate = explode('/', $path)[0] ?? '';
+
+            return preg_match('/^[A-Za-z0-9_-]{11}$/', $candidate) ? $candidate : null;
+        }
+
+        if (! empty($parsed['query'])) {
+            parse_str((string) $parsed['query'], $queryParams);
+            $v = trim((string) ($queryParams['v'] ?? ''));
+            if (preg_match('/^[A-Za-z0-9_-]{11}$/', $v)) {
+                return $v;
+            }
+        }
+
+        if (preg_match('#^(?:embed|shorts|live|v)/([A-Za-z0-9_-]{11})(?:[/?]|$)#', $path, $matches)) {
+            return $matches[1];
+        }
+
+        return null;
+    }
+
+    /**
+     * Devuelve la URL segura de embed para YouTube, o null si no hay video configurado.
+     */
+    public function getYoutubeEmbedUrl(?string $url = null): ?string
+    {
+        $videoId = $this->extractYoutubeVideoId($url);
+
+        return $videoId !== null
+            ? "https://www.youtube.com/embed/{$videoId}?rel=0"
+            : null;
     }
 
     /**

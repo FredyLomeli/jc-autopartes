@@ -6,6 +6,54 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-18 09:42` — Cierre de Bloque F (Slice 2): Equipo/Roles, Tablero Personalizado y CRM WhatsApp Simulado
+- **Contexto:** Se completó y aprobó en QA la segunda fase del módulo CRM y control interno de equipo, incluyendo ajustes operativos solicitados durante las pruebas.
+- **Cambios principales:**
+  - Migraciones `2026_12_18_000002_add_role_and_crm_fields_to_users_table` y `2026_12_18_000003_create_whatsapp_crm_tables`; modelos `WhatsAppConversation`, `WhatsAppMessage` y actualización de `User` y `Customer`.
+  - Gestión de equipo (`/admin/equipo`: `TeamMemberController`, `SaveTeamMemberRequest`, `Team/Index.vue`) con roles (`Administrador`, `Ventas / Mostrador`, `Almacén / Envíos`, `Soporte / Garantías`), middleware `EnsureModuleAccess` y limpieza automática de formulario tras cada envío.
+  - **Regla de acceso CRM por usuario (`available_for_crm`):** cualquier integrante activo (sin importar si su puesto es *Almacén / Envíos*, *Ventas* o *Soporte*) que tenga habilitada la casilla de CRM puede entrar a `/admin/crm`, responder mensajes de venta y participar en el reparto *round-robin* y asignación manual; quienes no la tengan marcada solo ven su área operativa (los administradores conservan supervisión de la bandeja).
+  - Bandeja CRM (`/admin/crm`: `WhatsAppCrmController`, `WhatsAppCrmService`, `SimulatedWhatsAppChannel`, `WhatsApp/Index.vue`) con simulación de mensajes entrantes, alta automática de cliente en `customers`, ventana de 24 h, plantillas simuladas, notas internas y acceso desde `/admin/clientes/{id}`.
+  - Tablero `/admin` segmentado (`AdminDashboardService`, `Dashboard.vue`) ocultando totales globales de ventas e inventario a roles no administradores (mostrando KPIs operativos/CRM propios), ocultación de `Total Recaudado` en `/admin/pedidos` a no administradores, y traducción al español de estados de órdenes/mensajes en `CustomerDirectoryService`, `MercadoLibreOrder`, `Customers/Show.vue` y `WhatsAppCrmService`.
+- **Validación técnica:** `npm run build` (`built in 8.39s`) y PHPUnit (`37 passed, 305 assertions` en `WhatsAppCrmAndRolesTest`, `AdminCustomersDirectoryTest`, `AdminOrderWorkflowTest`, `MercadoLibreBidirectionalSyncTest`, `OrderServiceTest`, `CartAndCheckoutTest` y `CompanySettingServiceTest`), `php artisan optimize` y `php artisan queue:restart` ejecutados en `jc-autopartes-app`.
+
+---
+
+### `2026-12-18 09:19` — Requerimiento futuro anotado: Ventas individuales y comisiones por usuario en Dashboard
+- **Contexto:** Al revisar el tablero personalizado por rol en Bloque F — Slice 2, se acordó que en una etapa posterior cada integrante sí podrá visualizar montos totales cuando correspondan exclusivamente a **sus propias ventas realizadas** y a **las comisiones ganadas por venta**.
+- **Alcance futuro:** Requerirá vincular ventas/pedidos a un asesor responsable (`seller_user_id` o atribución desde CRM/mostrador) y definir reglas/porcentajes de comisión por usuario o categoría, manteniendo ocultos los totales globales de inventario y facturación general de la tienda.
+
+---
+
+### `2026-12-18 07:38` — Requerimiento futuro anotado: Eliminación condicional de clientes manuales sin ventas
+- **Contexto:** Durante la revisión de Bloque F — Slice 1, el cliente solicitó contemplar a futuro un botón para eliminar registros de clientes creados manualmente que no tengan ninguna venta asociada.
+- **Regla acordada para programación futura:** Solo se permitirá eliminar clientes cuyo canal de origen sea manual y que tengan `0` pedidos web y `0` pedidos de Mercado Libre asociados (y sin conversaciones CRM activas una vez habilitado Slice 2/3), manteniendo protegidos todos los registros vinculados a ventas o canales externos.
+
+---
+
+### `2026-12-18 07:34` — Cierre de Bloque F (Slice 1): Directorio Unificado de Clientes (`/admin/clientes`)
+- **Contexto:** Se implementó y aprobó en QA la primera fase del módulo de Clientes, sustituyendo la vista *«Próximamente»* en `/admin/clientes` por un directorio unificado para pedidos web, pedidos de Mercado Libre y altas manuales.
+- **Cambios principales:**
+  - Migración `2026_12_18_000001_create_customers_table.php` (`customers` + `customer_id` con `nullOnDelete()` en `orders` y `mercadolibre_orders`), modelo `Customer` y actualización de `Order` y `MercadoLibreOrder`.
+  - `CustomerDirectoryService` (`normalizePhone`, consolidación automática en `OrderService` y `MercadoLibreOrdersSyncService`, historial unificado y CRUD manual sin borrado).
+  - Comando `customers:backfill` ejecutado con respaldo real de `10` pedidos web y `185` pedidos ML vinculados en `180` clientes totales.
+  - Vistas Inertia `resources/js/Pages/Admin/Customers/Index.vue` y `Show.vue`, controlador `CustomerController`, validación `SaveCustomerRequest`, rutas `customers.index|store|show|update` en `routes/web.php` y suite `tests/Feature/AdminCustomersDirectoryTest.php`.
+- **Reglas de negocio aclaradas en QA:**
+  - **Sin eliminación de clientes (`destroy` omitido):** no se expone borrado de clientes porque cada ficha está vinculada al historial contable y de recurrencia (`orders` y `mercadolibre_orders`), y eliminar un cliente asociado a pedidos sincronizados provocaría su re-creación automática en una nueva sincronización o `customers:backfill`. (Si se requiriera a futuro, se evaluaría solo para clientes manuales con `0` pedidos.)
+  - **Privacidad de compradores de Mercado Libre:** el endpoint `/orders/search` de ML entrega `buyer.id` y `buyer.nickname` (p. ej. `MEZAYIREM`) sin `first_name`/`last_name`, teléfono ni correo por políticas de privacidad del marketplace; el sistema muestra el `nickname` (o `"Comprador ML #<id>"`) y marca contacto directo vacío hasta que exista interacción directa o edición manual.
+- **Validación técnica:** `npm run build` (`built in 8.14s`) y PHPUnit (`AdminCustomersDirectoryTest`, `AdminOrderWorkflowTest`, `MercadoLibreBidirectionalSyncTest`, `OrderServiceTest`, `CartAndCheckoutTest`) con `27 passed (152 assertions)`, `php artisan optimize` y `php artisan queue:restart` ejecutados en `jc-autopartes-app`.
+
+---
+
+### `2026-12-17 23:01` — Cierre de Bloque G: Video institucional de YouTube y ajustes visuales en portada
+- **Decisión:** Implementar y aprobar en QA el **Bloque G**:
+  1. Campo opcional `company_youtube_url` en `/admin/ajustes` (pestaña *Filosofía 2026*) con validación de dominio YouTube y conversión automática a URL `embed` (`watch?v=`, `youtu.be/`, `shorts/`, `live/`, `embed/`).
+  2. Reproductor responsivo `aspect-video` en `resources/views/public/home.blade.php` ubicado **entre «Identidad y Respaldo» y «Nuestra Filosofía Empresarial»** (oculto cuando no hay liga).
+  3. Retiro de iconos (`🎯` y `🚀`) en Misión y Visión con títulos centrados (`text-center`) y párrafos justificados (`text-justify`), más retiro de la numeración `01`–`05` en Valores Institucionales manteniendo compatible el JSON `company_values`.
+- **Por qué:** Cumplir con la retroalimentación visual del cliente validada mediante captura anotada sin alterar datos históricos en `site_settings`.
+- **Archivos clave:** `app/Services/CompanySettingService.php`, `app/Http/Controllers/Admin/SettingController.php`, `app/Http/Controllers/Public/HomeController.php`, `database/seeders/SiteSettingsSeeder.php`, `resources/js/Pages/Admin/Settings/Index.vue`, `resources/views/public/home.blade.php`, `tests/Feature/CompanySettingServiceTest.php`, `tests/Feature/PublicUiRefinementsTest.php`, `docs/estado_actual_y_pendientes.md`.
+
+---
+
 ### `2026-12-17 22:30` — Cierre de Web → Mercado Libre Etapas 2 y 3 (Fotos, Alta User Products y Reglas de Integridad)
 - **Decisión:**
   1. **Etapa 2 (Fotos Web → ML):** subir fotos locales nuevas vía `POST /pictures/items/upload` guardando `mercadolibre_picture_id` en `product_photos`, omitir re-subidas si no hubo cambios y agregar miniaturas + controles de reordenamiento (`↑`/`↓`) en `Form.vue`.

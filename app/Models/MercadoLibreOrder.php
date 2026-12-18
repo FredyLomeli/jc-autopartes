@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MercadoLibreOrder extends Model
@@ -11,6 +12,7 @@ class MercadoLibreOrder extends Model
 
     protected $fillable = [
         'external_order_id',
+        'customer_id',
         'seller_id',
         'status',
         'date_created',
@@ -37,8 +39,27 @@ class MercadoLibreOrder extends Model
         ];
     }
 
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class, 'customer_id');
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(MercadoLibreOrderItem::class, 'mercadolibre_order_id');
+    }
+
+    public function statusLabel(): string
+    {
+        return match (strtolower((string) $this->status)) {
+            'paid' => 'Pagada',
+            'confirmed' => 'Confirmada',
+            'payment_required' => 'Pendiente de pago',
+            'payment_in_process' => 'Pago en proceso',
+            'partially_refunded' => 'Reembolso parcial',
+            'cancelled' => 'Cancelada',
+            'invalid' => 'Inválida',
+            default => $this->status ? ucfirst((string) $this->status) : 'Sin estado',
+        };
     }
 }

@@ -28,6 +28,10 @@ const props = defineProps({
             formatted_total_revenue: '$0.00 MXN',
         }),
     },
+    canViewFinancialTotals: {
+        type: Boolean,
+        default: true,
+    },
 });
 
 const filterForm = reactive({
@@ -97,13 +101,22 @@ const getOrderStatusBadgeClass = (status) => {
     >
         <!-- Métricas Rápidas Superiores -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div class="bg-white rounded-card border border-border p-5 shadow-sm">
+            <div v-if="canViewFinancialTotals" class="bg-white rounded-card border border-border p-5 shadow-sm">
                 <span class="text-xs font-bold uppercase tracking-wider text-gray-500 block">Total Recaudado</span>
                 <div class="text-xl sm:text-2xl font-extrabold text-primary font-mono mt-1">
                     {{ stats.formatted_total_revenue }}
                 </div>
                 <span class="text-xs text-gray-500 mt-1 block">
                     {{ stats.paid_orders }} órdenes pagadas
+                </span>
+            </div>
+            <div v-else class="bg-white rounded-card border border-border p-5 shadow-sm">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 block">Órdenes Acreditadas</span>
+                <div class="text-xl sm:text-2xl font-extrabold text-emerald-800 mt-1">
+                    {{ stats.paid_orders }} pedidos
+                </div>
+                <span class="text-xs text-gray-500 mt-1 block">
+                    Listos para atención o surtido
                 </span>
             </div>
 

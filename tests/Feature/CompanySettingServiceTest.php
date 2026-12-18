@@ -79,4 +79,39 @@ class CompanySettingServiceTest extends TestCase
         Storage::disk('public')->assertMissing($storedPath);
         $this->assertSame('', (string) app(CompanySettingService::class)->get('company_logo_path'));
     }
+
+    public function test_admin_can_save_valid_youtube_urls_and_rejects_invalid_domains(): void
+    {
+        $user = User::factory()->create();
+
+        // Rechaza URL que no sea de YouTube
+        $this->actingAs($user)
+            ->put(route('admin.settings.update'), [
+                'settings' => [
+                    'company_youtube_url' => 'https://vimeo.com/123456789',
+                ],
+            ])
+            ->assertSessionHasErrors('settings.company_youtube_url');
+
+        // Acepta watch?v=, youtu.be/ y shorts/
+        $this->actingAs($user)
+            ->put(route('admin.settings.update'), [
+                'settings' => [
+                    'company_youtube_url' => 'https://youtu.be/dQw4w9WgXcQ',
+                ],
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+
+        $service = app(CompanySettingService::class);
+        $this->assertSame('https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0', $service->getYoutubeEmbedUrl());
+        $this->assertSame(
+            'https://www.youtube.com/embed/AbCdEf12345?rel=0',
+            $service->getYoutubeEmbedUrl('https://www.youtube.com/shorts/AbCdEf12345')
+        );
+        $this->assertSame(
+            'https://www.youtube.com/embed/XyZ98765432?rel=0',
+            $service->getYoutubeEmbedUrl('https://www.youtube.com/watch?v=XyZ98765432&t=12s')
+        );
+    }
 }

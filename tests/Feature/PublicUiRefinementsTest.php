@@ -87,4 +87,41 @@ class PublicUiRefinementsTest extends TestCase
         $expectedProductUrl = route('catalog.show', $product->slug);
         $response->assertSee(urlencode($expectedProductUrl), false);
     }
+
+    public function test_home_identity_section_updates_mission_vision_values_and_youtube_video(): void
+    {
+        // Sin video configurado: no debe renderizar iframe de YouTube ni iconos ni números 01-05
+        $withoutVideo = $this->get('/');
+        $withoutVideo->assertOk();
+        $htmlNoVideo = $withoutVideo->getContent();
+
+        $this->assertStringNotContainsString('https://www.youtube.com/embed/', $htmlNoVideo);
+        $this->assertStringNotContainsString('🎯', $htmlNoVideo);
+        $this->assertStringNotContainsString('🚀', $htmlNoVideo);
+        $this->assertStringContainsString('<h3 class="text-xl font-black text-dark mb-4 text-center">Nuestra Misión</h3>', $htmlNoVideo);
+        $this->assertStringContainsString('<h3 class="text-xl font-black text-dark mb-4 text-center">Nuestra Visión</h3>', $htmlNoVideo);
+        $this->assertStringContainsString('leading-relaxed text-justify', $htmlNoVideo);
+        $this->assertStringNotContainsString('>01<', $htmlNoVideo);
+        $this->assertStringNotContainsString('>02<', $htmlNoVideo);
+
+        // Con liga de YouTube configurada: el iframe debe aparecer entre "Identidad y Respaldo" y "Nuestra Filosofía Empresarial"
+        app(CompanySettingService::class)->set('company_youtube_url', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', [
+            'group' => 'philosophy',
+            'type' => 'string',
+            'label' => 'Video Institucional de YouTube (Portada)',
+        ]);
+
+        $withVideo = $this->get('/');
+        $withVideo->assertOk();
+        $htmlWithVideo = $withVideo->getContent();
+
+        $badgePos = strpos($htmlWithVideo, 'Identidad y Respaldo');
+        $iframePos = strpos($htmlWithVideo, 'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0');
+        $headingPos = strpos($htmlWithVideo, 'Nuestra Filosofía Empresarial');
+
+        $this->assertNotFalse($badgePos);
+        $this->assertNotFalse($iframePos);
+        $this->assertNotFalse($headingPos);
+        $this->assertTrue($badgePos < $iframePos && $iframePos < $headingPos);
+    }
 }

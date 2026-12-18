@@ -3,13 +3,17 @@ import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
 
 defineProps({
+    dashboardMode: {
+        type: String,
+        default: 'admin',
+    },
     catalogStats: {
         type: Object,
-        required: true,
+        default: null,
     },
     demoCards: {
         type: Array,
-        required: true,
+        default: () => [],
     },
     recentProducts: {
         type: Array,
@@ -19,13 +23,214 @@ defineProps({
         type: Object,
         default: null,
     },
+    memberDashboard: {
+        type: Object,
+        default: null,
+    },
 });
 </script>
 
 <template>
     <Head title="Panel de Administración — JC Autopartes" />
 
+    <!-- Vista Operativa Personalizada para Integrantes (Ventas, Almacén, Soporte) -->
     <AdminLayout
+        v-if="dashboardMode === 'member' && memberDashboard"
+        :title="`Hola, ${memberDashboard.user_name}`"
+        :subtitle="`Tus indicadores operativos · ${memberDashboard.role_label} (${memberDashboard.area_label})`"
+    >
+        <template #actions>
+            <div class="flex flex-wrap items-center gap-2">
+                <Link
+                    v-for="action in memberDashboard.quick_actions"
+                    :key="action.label"
+                    :href="action.url"
+                    :class="action.primary === '1'
+                        ? 'bg-primary hover:bg-primary-hover text-white'
+                        : 'bg-white border border-border hover:bg-surface text-dark'"
+                    class="font-bold px-3.5 py-2 rounded-base text-xs sm:text-sm transition-colors"
+                >
+                    {{ action.label }}
+                </Link>
+            </div>
+        </template>
+
+        <div class="space-y-8">
+            <!-- KPIs personales / del área -->
+            <section>
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
+                        Mis Indicadores del Día
+                    </h2>
+                    <span class="px-2.5 py-0.5 rounded-full bg-surface border border-border text-[11px] font-bold text-gray-600">
+                        {{ memberDashboard.role_label }}
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div
+                        v-for="kpi in memberDashboard.kpis"
+                        :key="kpi.label"
+                        class="bg-white rounded-card border border-border p-5 shadow-sm flex flex-col justify-between"
+                    >
+                        <div>
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                                <span class="text-xs font-bold uppercase text-gray-500">{{ kpi.label }}</span>
+                                <span
+                                    v-if="kpi.badge"
+                                    class="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-bold uppercase text-gray-600"
+                                >
+                                    {{ kpi.badge }}
+                                </span>
+                            </div>
+                            <p class="text-2xl font-extrabold text-dark">{{ kpi.value }}</p>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-3 pt-2 border-t border-border/60">
+                            {{ kpi.subtext }}
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Paneles Operativos según Rol y habilitación CRM -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section
+                    v-if="memberDashboard.crm_enabled"
+                    class="bg-white rounded-card border border-border shadow-sm overflow-hidden"
+                >
+                    <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+                        <div>
+                            <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
+                                Mis Conversaciones CRM
+                            </h2>
+                            <p class="text-xs text-gray-500">Clientes asignados directamente a tu usuario</p>
+                        </div>
+                        <Link
+                            :href="route('admin.crm.index', { scope: 'mine' })"
+                            class="text-xs font-bold text-primary hover:underline"
+                        >
+                            Abrir bandeja &rarr;
+                        </Link>
+                    </div>
+
+                    <div v-if="memberDashboard.my_conversations.length === 0" class="p-6 text-center text-xs text-gray-500">
+                        Aún no tienes conversaciones asignadas en el CRM WhatsApp.
+                    </div>
+
+                    <ul v-else class="divide-y divide-border">
+                        <li
+                            v-for="conv in memberDashboard.my_conversations"
+                            :key="conv.id"
+                            class="px-5 py-3 hover:bg-surface/60"
+                        >
+                            <Link :href="conv.url" class="flex items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <p class="text-sm font-bold text-dark truncate">{{ conv.customer_name }}</p>
+                                    <p class="text-xs text-gray-500 truncate">{{ conv.last_message_preview }}</p>
+                                </div>
+                                <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                                    <span class="text-[11px] font-bold text-gray-500">{{ conv.status_label }}</span>
+                                    <span
+                                        v-if="conv.unread_count > 0"
+                                        class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold"
+                                    >
+                                        {{ conv.unread_count }} sin leer
+                                    </span>
+                                </div>
+                            </Link>
+                        </li>
+                    </ul>
+                </section>
+
+                <section
+                    v-if="memberDashboard.role === 'warehouse'"
+                    class="bg-white rounded-card border border-border shadow-sm overflow-hidden"
+                >
+                    <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+                        <div>
+                            <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
+                                Alertas de Stock Bajo
+                            </h2>
+                            <p class="text-xs text-gray-500">Piezas publicadas con 3 unidades o menos</p>
+                        </div>
+                        <Link :href="route('admin.products.index')" class="text-xs font-bold text-primary hover:underline">
+                            Ver catálogo &rarr;
+                        </Link>
+                    </div>
+
+                    <div v-if="memberDashboard.low_stock_products.length === 0" class="p-6 text-center text-xs text-gray-500">
+                        No hay piezas publicadas en nivel crítico de inventario.
+                    </div>
+
+                    <ul v-else class="divide-y divide-border">
+                        <li
+                            v-for="item in memberDashboard.low_stock_products"
+                            :key="item.id"
+                            class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-surface/60"
+                        >
+                            <div class="min-w-0">
+                                <Link :href="item.url" class="text-sm font-bold text-dark hover:text-primary truncate block">
+                                    {{ item.title }}
+                                </Link>
+                                <p class="text-xs text-gray-500 truncate">
+                                    SKU: {{ item.sku }} · {{ item.vehicle }}
+                                </p>
+                            </div>
+                            <span
+                                :class="item.stock === 0 ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'"
+                                class="px-2.5 py-1 rounded text-xs font-extrabold whitespace-nowrap"
+                            >
+                                {{ item.stock }} pza(s)
+                            </span>
+                        </li>
+                    </ul>
+                </section>
+
+                <!-- Columna 2: Pedidos Operativos (sin totales generales de ventas) -->
+                <section class="bg-white rounded-card border border-border shadow-sm overflow-hidden">
+                    <div class="px-5 py-4 border-b border-border flex items-center justify-between">
+                        <div>
+                            <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
+                                Pedidos en Operación
+                            </h2>
+                            <p class="text-xs text-gray-500">Órdenes recientes por surtir, entregar o revisar</p>
+                        </div>
+                        <Link :href="route('admin.orders.index')" class="text-xs font-bold text-primary hover:underline">
+                            Ver todos &rarr;
+                        </Link>
+                    </div>
+
+                    <div v-if="memberDashboard.operational_orders.length === 0" class="p-6 text-center text-xs text-gray-500">
+                        Sin pedidos pendientes en este momento.
+                    </div>
+
+                    <ul v-else class="divide-y divide-border">
+                        <li
+                            v-for="ord in memberDashboard.operational_orders"
+                            :key="ord.id"
+                            class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-surface/60"
+                        >
+                            <div class="min-w-0">
+                                <Link :href="ord.url" class="text-sm font-extrabold font-mono text-dark hover:text-primary">
+                                    {{ ord.order_number }}
+                                </Link>
+                                <p class="text-xs text-gray-600 truncate">
+                                    {{ ord.customer_name }} · {{ ord.items_count }} pza(s) · {{ ord.delivery_label }}
+                                </p>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-surface border border-border text-[11px] font-bold text-dark whitespace-nowrap">
+                                {{ ord.order_status_label }}
+                            </span>
+                        </li>
+                    </ul>
+                </section>
+            </div>
+        </div>
+    </AdminLayout>
+
+    <!-- Vista Ejecutiva Completa (Administrador) -->
+    <AdminLayout
+        v-else
         title="Panel de Control"
         subtitle="Resumen general de catálogo e indicadores operativos"
     >
@@ -48,7 +253,7 @@ defineProps({
 
         <div class="space-y-8">
             <!-- Estado Real del Catálogo en Base de Datos -->
-            <section>
+            <section v-if="catalogStats">
                 <div class="flex items-center justify-between mb-3">
                     <h2 class="text-sm font-extrabold uppercase tracking-wider text-dark">
                         Resumen de Inventario y Catálogo

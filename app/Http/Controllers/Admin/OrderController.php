@@ -22,6 +22,11 @@ class OrderController extends Controller
         $filters = $request->only(['q', 'payment_status', 'order_status', 'delivery_method']);
         $orders = $this->adminOrderService->getPaginatedOrders($filters);
         $stats = $this->adminOrderService->getOrderStats();
+        $canViewFinancialTotals = (bool) $request->user()?->isAdmin();
+
+        if (! $canViewFinancialTotals) {
+            unset($stats['total_revenue'], $stats['formatted_total_revenue']);
+        }
 
         return Inertia::render('Admin/Orders/Index', [
             'orders' => $orders,
@@ -32,6 +37,7 @@ class OrderController extends Controller
                 'delivery_method' => $filters['delivery_method'] ?? 'all',
             ],
             'stats' => $stats,
+            'canViewFinancialTotals' => $canViewFinancialTotals,
         ]);
     }
 

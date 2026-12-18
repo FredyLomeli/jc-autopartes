@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\BrandLogo;
 use App\Models\HomeBanner;
 use App\Services\CatalogService;
+use App\Services\CompanySettingService;
 use App\Services\PriceService;
 use App\Services\StockService;
 use Illuminate\Contracts\View\View;
@@ -51,6 +52,7 @@ class HomeController extends Controller
             'featuredProducts' => $featuredProducts,
             'priceService' => $this->priceService,
             'stockService' => $this->stockService,
+            'youtubeEmbedUrl' => app(CompanySettingService::class)->getYoutubeEmbedUrl(),
         ]);
     }
 }

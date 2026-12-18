@@ -34,6 +34,11 @@ class AppServiceProvider extends ServiceProvider
             \App\Contracts\ShippingQuoteProvider::class,
             \App\Services\Shipping\SimulatedPaquetexpressQuoteProvider::class
         );
+
+        $this->app->bind(
+            \App\Contracts\WhatsAppChannel::class,
+            \App\Services\WhatsApp\SimulatedWhatsAppChannel::class
+        );
     }
 
     /**

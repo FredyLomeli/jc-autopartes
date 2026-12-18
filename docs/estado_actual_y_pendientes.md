@@ -1,6 +1,6 @@
 # Estado Actual del Proyecto y Pendientes — JC Autopartes
 
-**Última actualización:** 17 de diciembre de 2026 (cierre Bloque E completo — Web → ML Etapas 1, 2 y 3; Bloque G mapeado)  
+**Última actualización:** 18 de diciembre de 2026 (cierre Bloque E, Bloque G y Bloque F — Slices 1 y 2)  
 **Rama activa:** `feat/meli-sync-real`  
 **Bitácora de acuerdos:** ver [registro_decisiones.md](registro_decisiones.md) para el detalle cronológico con fecha y motivo de cada decisión.
 
@@ -79,18 +79,27 @@
   - **Reglas de integridad Web como Maestro:** bloqueo de eliminación en `/admin/articulos` y `ProductController::destroy()` mientras exista `mercadolibre_id`, flujo explícito de **«Desvincular de ML»** (`mercadolibre_sync_status = 'unlinked'` sin auto-republicar al guardar), e inmutabilidad de `mercadolibre_id`/`mercadolibre_permalink` en `Form.vue` y `AdminProductService::updateProduct()` una vez vinculado.
 - **Analítica multicanal y 10 categorías (`/admin/reportes` + tarjeta en `/admin`):** tablas `mercadolibre_orders` / `mercadolibre_order_items`, `ChannelAnalyticsService` y vista comparativa entre **Mercado Libre** (ventas brutas, `sale_fee` reales y neto) y **Tienda Web**, desglosada en las **10 categorías oficiales** con filtro por periodo y botón **Actualizar Ventas de ML**.
 
-### Bloque F — Clientes y WhatsApp Cloud API CRM (Fase F — Confirmado Activo)
-- `/admin/clientes` sigue como vista *«Próximamente»* (`PlaceholderModuleController`).
-- `WhatsAppChannel` es solo interfaz; este módulo **no se pospone** y queda activo en el roadmap para implementar Meta Cloud API oficial, bandeja/mini CRM de conversaciones, reparto configurable y roles/áreas.
-- **Pendiente inmediato del cliente:** confirmar el número único definitivo para el CRM (tentativamente WhatsApp Línea 1) e iniciar la verificación de Meta Business + aprobación de plantillas.
+### Bloque F — Clientes y WhatsApp Cloud API CRM (Fase F — En Progreso)
+- **Slice 1 — Directorio Unificado de Clientes (`/admin/clientes`) (Completado — QA Aprobado):**
+  - Tabla `customers` y relación `customer_id` (`nullOnDelete()`) en `orders` y `mercadolibre_orders`.
+  - `CustomerDirectoryService` normaliza teléfonos, consolida clientes web y compradores de Mercado Libre (`buyer.id`, `buyer.nickname`, `first_name`/`last_name` si ML los entrega; cuando ML restringe datos personales por privacidad, conserva el `nickname` y marca contacto directo vacío) y registra clientes manuales desde `OrderService`, `MercadoLibreOrdersSyncService` y `/admin/clientes`.
+  - Comando `customers:backfill` ejecutado sobre datos reales (`10` pedidos web + `185` pedidos ML -> `180` clientes consolidados).
+  - Interfaz Inertia (`Index.vue` / `Show.vue`) con alta manual, edición, filtros por canal, métricas de recurrencia e historial combinado de pedidos web y ML (sin borrado de registros por ahora para preservar integridad histórica y evitar re-creación automática en resync/backfill).
+- **Slice 2 — Roles/Áreas Internas, Tablero por Rol y Bandeja CRM WhatsApp en Modo Simulado (Completado — QA Aprobado):**
+  - Migraciones `2026_12_18_000002_add_role_and_crm_fields_to_users_table` (`role`, `area`, `is_active`, `available_for_crm`, `last_assigned_crm_at`) y `2026_12_18_000003_create_whatsapp_crm_tables` (`whatsapp_conversations`, `whatsapp_messages`).
+  - Módulo `/admin/equipo` (`TeamMemberController`, `SaveTeamMemberRequest`, `Team/Index.vue`) con roles (`Administrador`, `Ventas / Mostrador`, `Almacén / Envíos`, `Soporte / Garantías`), middleware `EnsureModuleAccess` y regla operativa acordada: cualquier integrante activo (incluyendo Almacén/Envíos) con `available_for_crm = true` tiene acceso al CRM WhatsApp y reparto de ventas.
+  - Bandeja CRM `/admin/crm` (`WhatsAppCrmController`, `WhatsAppCrmService`, `SimulatedWhatsAppChannel` sobre `WhatsAppChannel`, `WhatsApp/Index.vue`) con simulación de mensajes entrantes, alta/vinculación automática de clientes, ventana de 24 h, plantillas simuladas, notas internas y reparto *round-robin*.
+  - Tablero `/admin` segmentado (`AdminDashboardService`, `Dashboard.vue`) y `/admin/pedidos` (`OrderController`, `Orders/Index.vue`) ocultando totales globales de ventas e inventario para roles no administradores, más etiquetas de estado en español en ficha de clientes (`Customers/Show.vue`) y CRM.
+- **Mejora futura anotada para Slice 1 / Clientes (Backlog):** habilitar botón de eliminar cliente **únicamente** cuando el registro haya sido creado manualmente (`source_channel = manual`) y tenga `0` ventas/pedidos asociados (`orders_count === 0 && ml_orders_count === 0`).
+- **Mejora futura anotada para Dashboard / Equipo (Backlog):** agregar atribución individual de ventas por asesor y cálculo de comisiones por venta para mostrar a cada integrante sus totales individuales de venta y comisiones ganadas en sus KPIs personales (manteniendo ocultos los totales generales de la empresa).
+- **Slice 3 — Pendiente:** Integración real con Meta WhatsApp Cloud API (adaptador `MetaWhatsAppCloudChannel`, webhook oficial `GET`/`POST` con verificación de firma, selector Simulado/Real y parámetros en `/admin/ajustes`, envío/recepción y plantillas aprobadas).
+- **Pendiente inmediato del cliente:** definir el número único definitivo para el CRM (tentativamente WhatsApp Línea 1), completar verificación de Meta Business + aprobación de plantillas, y confirmar si avanzamos con Slice 3 (estructura Meta Cloud API lista para credenciales).
 
-### Bloque G — Ajustes Visuales en Portada y Video YouTube Institucional *(Alineado con cliente — Pendiente de programar)*
+### Bloque G — Ajustes Visuales en Portada y Video YouTube Institucional *(Completado — QA Aprobado)*
 1. **Video de YouTube en portada (`home.blade.php`) + liga editable en `/admin/ajustes`:**
-   - Agregar un campo simple (1 sola liga opcional de YouTube, p. ej. `company_youtube_url`) en Datos de la Empresa (`/admin/ajustes`, `CompanySettingService` / `SettingController`), sin programación por fechas.
-   - En la portada (`home.blade.php`, sección `#nosotros`), si hay una liga configurada, renderizar el reproductor embebido **justo entre el distintivo `IDENTIDAD Y RESPALDO` y el título `Nuestra Filosofía Empresarial`**. Si el campo está vacío, no se muestra bloque de video.
+   - Agregado campo `company_youtube_url` en `/admin/ajustes` (pestaña *Filosofía 2026*, `CompanySettingService::getYoutubeEmbedUrl()`, `SettingController`, `SiteSettingsSeeder`).
+   - En portada (`home.blade.php`, sección `#nosotros`), si hay liga configurada se renderiza reproductor responsivo `aspect-video` **entre el distintivo `Identidad y Respaldo` y el título `Nuestra Filosofía Empresarial`** (oculto si está vacío).
 2. **Misión y Visión sin iconos, títulos centrados y texto justificado (`home.blade.php`):**
-   - Eliminar los iconos (`🎯` y `🚀`) de las tarjetas de **Nuestra Misión** y **Nuestra Visión**.
-   - Centrar los títulos (`Nuestra Misión` y `Nuestra Visión` con `text-center`) y aplicar alineación justificada (`text-justify`) a los párrafos descriptivos de ambas tarjetas.
+   - Eliminados los iconos (`🎯` y `🚀`), títulos centrados (`text-center`) y párrafos descriptivos justificados (`text-justify`).
 3. **Valores Institucionales sin numeración (`home.blade.php`):**
-   - Eliminar en la vista pública el `<span>` que renderiza `$val['num']` (`01`–`05` / `•` de respaldo) encima de cada valor, dejando únicamente el título y la descripción.
-   - El campo `company_values` (JSON con llaves `num`, `title`, `desc` editable desde `/admin/ajustes` → *Filosofía 2026*) se mantiene compatible sin requerir migración de datos.
+   - Eliminado el `<span>` de numeración (`01`–`05`) en la vista pública manteniendo compatibilidad con el JSON editable `company_values`.

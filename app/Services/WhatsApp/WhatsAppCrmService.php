@@ -1,0 +1,565 @@
+<?php
+
+namespace App\Services\WhatsApp;
+
+use App\Contracts\WhatsAppChannel;
+use App\Models\Customer;
+use App\Models\MercadoLibreOrder;
+use App\Models\Order;
+use App\Models\User;
+use App\Models\WhatsAppConversation;
+use App\Models\WhatsAppMessage;
+use App\Services\CustomerDirectoryService;
+use App\Services\PriceService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class WhatsAppCrmService
+{
+    public function __construct(
+        private readonly WhatsAppChannel $channel,
+        private readonly CustomerDirectoryService $customerDirectory,
+        private readonly PriceService $priceService,
+    ) {}
+
+    public function normalizePhone(?string $phone): ?string
+    {
+        return $this->customerDirectory->normalizePhone($phone);
+    }
+
+    public function findOrCreateCustomerByPhone(string $rawPhone, ?string $customerName = null): Customer
+    {
+        $normalized = $this->normalizePhone($rawPhone);
+        if (! $normalized) {
+            throw new \InvalidArgumentException('Ingresa un número telefónico válido (al menos 10 dígitos) para WhatsApp.');
+        }
+
+        $cleanName = trim((string) $customerName);
+        $customer = Customer::query()
+            ->where('normalized_phone', $normalized)
+            ->first();
+
+        if (! $customer) {
+            return Customer::query()->create([
+                'name' => $cleanName !== '' ? substr($cleanName, 0, 140) : 'WhatsApp '.$rawPhone,
+                'phone' => substr(trim($rawPhone), 0, 32),
+                'normalized_phone' => $normalized,
+                'source' => Customer::SOURCE_WHATSAPP,
+            ]);
+        }
+
+        if ($cleanName !== '' && (str_starts_with($customer->name, 'WhatsApp ') || str_starts_with($customer->name, 'Cliente '))) {
+            $customer->update([
+                'name' => substr($cleanName, 0, 140),
+            ]);
+        }
+
+        return $customer;
+    }
+
+    public function openOrCreateConversationForCustomer(
+        Customer $customer,
+        ?User $actor = null,
+        bool $autoAssign = true,
+        ?string $preferredArea = null
+    ): WhatsAppConversation {
+        $phone = $customer->normalized_phone ?: $this->normalizePhone($customer->phone);
+        if (! $phone) {
+            throw new \InvalidArgumentException('El cliente no tiene un número de teléfono válido para abrir conversación en WhatsApp.');
+        }
+
+        return DB::transaction(function () use ($customer, $phone, $actor, $autoAssign, $preferredArea) {
+            $conversation = WhatsAppConversation::query()
+                ->where('phone', $phone)
+                ->first();
+
+            if (! $conversation) {
+                $conversation = WhatsAppConversation::query()->create([
+                    'customer_id' => $customer->id,
+                    'phone' => $phone,
+                    'status' => WhatsAppConversation::STATUS_OPEN,
+                    'assigned_area' => $preferredArea ?: ($actor?->area ?: User::AREA_SALES),
+                    'last_message_at' => now(),
+                    'is_simulated' => true,
+                ]);
+
+                if ($autoAssign) {
+                    $assigned = $this->autoAssignRoundRobin($conversation, $conversation->assigned_area);
+                    if (! $assigned && $actor && $actor->is_active) {
+                        $conversation->update(['assigned_user_id' => $actor->id]);
+                    }
+                }
+            } elseif ($conversation->status === WhatsAppConversation::STATUS_RESOLVED) {
+                $conversation->update(['status' => WhatsAppConversation::STATUS_OPEN]);
+            }
+
+            return $conversation->fresh();
+        });
+    }
+
+    /**
+     * Registra un mensaje entrante (simulado en Slice 2 o webhook real en Slice 3).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function receiveInboundMessage(
+        string $rawPhone,
+        string $body,
+        ?string $senderName = null,
+        ?string $preferredArea = null,
+        bool $isSimulated = true,
+        array $payload = []
+    ): WhatsAppConversation {
+        $cleanBody = trim($body);
+        if ($cleanBody === '') {
+            throw new \InvalidArgumentException('El mensaje entrante no puede estar vacío.');
+        }
+
+        return DB::transaction(function () use ($rawPhone, $cleanBody, $senderName, $preferredArea, $isSimulated, $payload) {
+            $customer = $this->findOrCreateCustomerByPhone($rawPhone, $senderName);
+            $phone = (string) $customer->normalized_phone;
+
+            $conversation = WhatsAppConversation::query()
+                ->where('phone', $phone)
+                ->lockForUpdate()
+                ->first();
+
+            $targetArea = $preferredArea && array_key_exists($preferredArea, User::areaOptions())
+                ? $preferredArea
+                : User::AREA_SALES;
+
+            if (! $conversation) {
+                $conversation = WhatsAppConversation::query()->create([
+                    'customer_id' => $customer->id,
+                    'phone' => $phone,
+                    'status' => WhatsAppConversation::STATUS_OPEN,
+                    'assigned_area' => $targetArea,
+                    'unread_count' => 0,
+                    'is_simulated' => $isSimulated,
+                ]);
+            }
+
+            if (! $conversation->assigned_user_id) {
+                $this->autoAssignRoundRobin($conversation, $preferredArea ?: $conversation->assigned_area);
+            }
+
+            $now = now();
+            WhatsAppMessage::query()->create([
+                'conversation_id' => $conversation->id,
+                'direction' => WhatsAppMessage::DIRECTION_INBOUND,
+                'message_type' => WhatsAppMessage::TYPE_TEXT,
+                'body' => $cleanBody,
+                'external_message_id' => ($isSimulated ? 'sim_in_' : 'wa_in_').Str::uuid(),
+                'status' => $isSimulated ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_DELIVERED,
+                'payload' => $payload !== [] ? $payload : null,
+                'sent_at' => $now,
+            ]);
+
+            $conversation->update([
+                'customer_id' => $customer->id,
+                'status' => $conversation->status === WhatsAppConversation::STATUS_RESOLVED
+                    ? WhatsAppConversation::STATUS_OPEN
+                    : $conversation->status,
+                'assigned_area' => $preferredArea ?: ($conversation->assigned_area ?: $targetArea),
+                'last_message_preview' => Str::limit($cleanBody, 120),
+                'last_message_at' => $now,
+                'last_inbound_at' => $now,
+                'unread_count' => (int) $conversation->unread_count + 1,
+                'is_simulated' => $isSimulated,
+            ]);
+
+            return $conversation->fresh(['customer', 'assignedUser', 'messages.sender']);
+        });
+    }
+
+    public function sendOutboundMessage(
+        WhatsAppConversation $conversation,
+        User $sender,
+        string $body,
+        string $messageType = WhatsAppMessage::TYPE_TEXT,
+        ?string $templateName = null
+    ): WhatsAppMessage {
+        $cleanBody = trim($body);
+        if ($cleanBody === '') {
+            throw new \InvalidArgumentException('Escribe un mensaje o nota antes de enviar.');
+        }
+
+        if (! in_array($messageType, [WhatsAppMessage::TYPE_TEXT, WhatsAppMessage::TYPE_TEMPLATE, WhatsAppMessage::TYPE_NOTE], true)) {
+            $messageType = WhatsAppMessage::TYPE_TEXT;
+        }
+
+        return DB::transaction(function () use ($conversation, $sender, $cleanBody, $messageType, $templateName) {
+            $now = now();
+
+            if ($messageType === WhatsAppMessage::TYPE_NOTE) {
+                $message = WhatsAppMessage::query()->create([
+                    'conversation_id' => $conversation->id,
+                    'direction' => WhatsAppMessage::DIRECTION_INTERNAL,
+                    'message_type' => WhatsAppMessage::TYPE_NOTE,
+                    'body' => $cleanBody,
+                    'status' => WhatsAppMessage::STATUS_SENT,
+                    'sender_user_id' => $sender->id,
+                    'sent_at' => $now,
+                ]);
+
+                $conversation->update([
+                    'last_message_preview' => Str::limit('[Nota] '.$cleanBody, 120),
+                    'last_message_at' => $now,
+                    'unread_count' => 0,
+                ]);
+
+                return $message->fresh('sender');
+            }
+
+            $templateCode = $messageType === WhatsAppMessage::TYPE_TEMPLATE
+                ? ($templateName ?: 'follow_up')
+                : null;
+
+            $delivered = $messageType === WhatsAppMessage::TYPE_TEMPLATE
+                ? $this->channel->sendTemplateMessage($conversation->phone, (string) $templateCode, [
+                    'body' => $cleanBody,
+                    'customer_name' => $conversation->customer?->name,
+                ])
+                : $this->channel->sendTextMessage($conversation->phone, $cleanBody);
+
+            $status = $delivered
+                ? ($conversation->is_simulated ? WhatsAppMessage::STATUS_SIMULATED : WhatsAppMessage::STATUS_SENT)
+                : WhatsAppMessage::STATUS_FAILED;
+
+            $message = WhatsAppMessage::query()->create([
+                'conversation_id' => $conversation->id,
+                'direction' => WhatsAppMessage::DIRECTION_OUTBOUND,
+                'message_type' => $messageType,
+                'body' => $cleanBody,
+                'template_name' => $templateCode,
+                'external_message_id' => ($conversation->is_simulated ? 'sim_out_' : 'wa_out_').Str::uuid(),
+                'status' => $status,
+                'sender_user_id' => $sender->id,
+                'sent_at' => $now,
+            ]);
+
+            $conversationUpdates = [
+                'last_message_preview' => Str::limit($cleanBody, 120),
+                'last_message_at' => $now,
+                'unread_count' => 0,
+            ];
+
+            if (! $conversation->assigned_user_id) {
+                $conversationUpdates['assigned_user_id'] = $sender->id;
+                $conversationUpdates['assigned_area'] = $conversation->assigned_area ?: $sender->area;
+            }
+
+            $conversation->update($conversationUpdates);
+
+            return $message->fresh('sender');
+        });
+    }
+
+    public function assignConversation(
+        WhatsAppConversation $conversation,
+        ?int $assignedUserId,
+        ?string $assignedArea = null,
+        ?string $status = null
+    ): WhatsAppConversation {
+        return DB::transaction(function () use ($conversation, $assignedUserId, $assignedArea, $status) {
+            $user = $assignedUserId
+                ? User::query()
+                    ->where('is_active', true)
+                    ->where(fn (Builder $q) => $q->where('available_for_crm', true)->orWhere('role', User::ROLE_ADMIN))
+                    ->find($assignedUserId)
+                : null;
+            $previousUserId = $conversation->assigned_user_id;
+
+            $resolvedArea = $assignedArea && array_key_exists($assignedArea, User::areaOptions())
+                ? $assignedArea
+                : ($user?->area ?? $conversation->assigned_area);
+
+            $resolvedStatus = $status && array_key_exists($status, WhatsAppConversation::statusOptions())
+                ? $status
+                : $conversation->status;
+
+            $conversation->update([
+                'assigned_user_id' => $user?->id,
+                'assigned_area' => $resolvedArea,
+                'status' => $resolvedStatus,
+            ]);
+
+            if ($user && $user->id !== $previousUserId) {
+                $user->update(['last_assigned_crm_at' => now()]);
+            }
+
+            return $conversation->fresh(['customer', 'assignedUser']);
+        });
+    }
+
+    public function autoAssignRoundRobin(WhatsAppConversation $conversation, ?string $preferredArea = null): ?User
+    {
+        $baseQuery = User::query()
+            ->where('is_active', true)
+            ->where('available_for_crm', true)
+            ->orderByRaw('last_assigned_crm_at IS NULL DESC')
+            ->orderBy('last_assigned_crm_at')
+            ->orderBy('id');
+
+        $candidate = null;
+        if ($preferredArea && array_key_exists($preferredArea, User::areaOptions())) {
+            $candidate = (clone $baseQuery)->where('area', $preferredArea)->first();
+        }
+
+        if (! $candidate) {
+            $candidate = $baseQuery->first();
+        }
+
+        if (! $candidate) {
+            return null;
+        }
+
+        $conversation->update([
+            'assigned_user_id' => $candidate->id,
+            'assigned_area' => $preferredArea ?: $candidate->area,
+        ]);
+
+        $candidate->update(['last_assigned_crm_at' => now()]);
+
+        return $candidate;
+    }
+
+    public function markAsRead(WhatsAppConversation $conversation): void
+    {
+        if ((int) $conversation->unread_count > 0) {
+            $conversation->update(['unread_count' => 0]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function getInboxData(User $viewer, array $filters = []): array
+    {
+        $scope = in_array($filters['scope'] ?? '', ['all', 'mine', 'unassigned'], true)
+            ? $filters['scope']
+            : 'all';
+        $status = (string) ($filters['status'] ?? 'all');
+        $area = (string) ($filters['area'] ?? 'all');
+        $search = trim((string) ($filters['search'] ?? ''));
+        $selectedId = isset($filters['conversation']) ? (int) $filters['conversation'] : null;
+
+        $query = WhatsAppConversation::query()
+            ->with(['customer', 'assignedUser'])
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id');
+
+        if ($scope === 'mine') {
+            $query->where('assigned_user_id', $viewer->id);
+        } elseif ($scope === 'unassigned') {
+            $query->whereNull('assigned_user_id');
+        }
+
+        if ($status !== '' && $status !== 'all' && array_key_exists($status, WhatsAppConversation::statusOptions())) {
+            $query->where('status', $status);
+        }
+
+        if ($area !== '' && $area !== 'all' && array_key_exists($area, User::areaOptions())) {
+            $query->where('assigned_area', $area);
+        }
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function (Builder $q) use ($like) {
+                $q->where('phone', 'like', $like)
+                    ->orWhere('last_message_preview', 'like', $like)
+                    ->orWhereHas('customer', fn (Builder $cq) => $cq
+                        ->where('name', 'like', $like)
+                        ->orWhere('phone', 'like', $like));
+            });
+        }
+
+        $conversations = $query->limit(60)->get();
+
+        $activeConversation = null;
+        if ($selectedId) {
+            $activeConversation = WhatsAppConversation::query()
+                ->with(['customer', 'assignedUser', 'messages.sender'])
+                ->find($selectedId);
+        } elseif ($conversations->isNotEmpty()) {
+            $activeConversation = WhatsAppConversation::query()
+                ->with(['customer', 'assignedUser', 'messages.sender'])
+                ->find($conversations->first()->id);
+        }
+
+        $stats = [
+            'total' => WhatsAppConversation::query()->count(),
+            'open' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_OPEN)->count(),
+            'pending' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_PENDING)->count(),
+            'resolved' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_RESOLVED)->count(),
+            'mine' => WhatsAppConversation::query()->where('assigned_user_id', $viewer->id)->count(),
+            'unassigned' => WhatsAppConversation::query()->whereNull('assigned_user_id')->count(),
+            'unread_total' => (int) WhatsAppConversation::query()->sum('unread_count'),
+        ];
+
+        $agents = User::query()
+            ->where('is_active', true)
+            ->where('available_for_crm', true)
+            ->orderBy('name')
+            ->get()
+            ->map(fn (User $agent) => [
+                'id' => $agent->id,
+                'name' => $agent->name,
+                'role' => $agent->role ?? User::ROLE_ADMIN,
+                'role_label' => $agent->roleLabel(),
+                'area' => $agent->area ?? User::AREA_ADMIN,
+                'area_label' => $agent->areaLabel(),
+                'available_for_crm' => (bool) $agent->available_for_crm,
+            ])
+            ->values()
+            ->all();
+
+        $recentOrders = [];
+        if ($activeConversation?->customer) {
+            $customer = $activeConversation->customer;
+            $webRecent = $customer->orders()
+                ->limit(4)
+                ->get()
+                ->map(fn (Order $o) => [
+                    'channel' => 'Web',
+                    'reference' => $o->order_number,
+                    'status' => $o->order_status,
+                    'status_label' => $o->orderStatusLabel(),
+                    'formatted_total' => $this->priceService->format((float) $o->total),
+                    'date_formatted' => $o->created_at?->format('d/m/Y H:i'),
+                    'url' => route('admin.orders.show', $o->id),
+                ]);
+
+            $mlRecent = $customer->mercadolibreOrders()
+                ->limit(4)
+                ->get()
+                ->map(fn (MercadoLibreOrder $ml) => [
+                    'channel' => 'ML',
+                    'reference' => '#'.$ml->external_order_id,
+                    'status' => (string) $ml->status,
+                    'status_label' => $ml->statusLabel(),
+                    'formatted_total' => $this->priceService->format((float) $ml->total_amount),
+                    'date_formatted' => ($ml->date_closed ?? $ml->date_created)?->format('d/m/Y H:i'),
+                    'url' => null,
+                ]);
+
+            $recentOrders = $webRecent->concat($mlRecent)->values()->all();
+        }
+
+        return [
+            'conversations' => $conversations->map(fn (WhatsAppConversation $conv) => $this->serializeConversationSummary($conv))->values()->all(),
+            'activeConversation' => $activeConversation ? $this->serializeConversationDetail($activeConversation, $recentOrders) : null,
+            'stats' => $stats,
+            'agents' => $agents,
+            'areas' => User::areaOptions(),
+            'statuses' => WhatsAppConversation::statusOptions(),
+            'templates' => $this->getAvailableTemplates(),
+            'filters' => [
+                'scope' => $scope,
+                'status' => $status,
+                'area' => $area,
+                'search' => $search,
+                'conversation' => $activeConversation?->id,
+            ],
+        ];
+    }
+
+    /**
+     * @return list<array<string, string>>
+     */
+    public function getAvailableTemplates(): array
+    {
+        return [
+            [
+                'name' => 'quote_ready',
+                'label' => 'Cotización lista (plantilla)',
+                'body' => 'Hola, en JC Autopartes ya tenemos lista la cotización de tu refacción. ¿Deseas que te compartamos fotos y tiempo de entrega?',
+            ],
+            [
+                'name' => 'order_update',
+                'label' => 'Seguimiento de pedido (plantilla)',
+                'body' => 'Hola, te contactamos de JC Autopartes para darte seguimiento sobre el estatus y envío de tu pedido.',
+            ],
+            [
+                'name' => 'follow_up',
+                'label' => 'Seguimiento general 24h+ (plantilla)',
+                'body' => 'Hola de nuevo, en JC Autopartes seguimos a tus órdenes por si aún necesitas apoyo con la pieza para tu vehículo.',
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeConversationSummary(WhatsAppConversation $conv): array
+    {
+        return [
+            'id' => $conv->id,
+            'customer_id' => $conv->customer_id,
+            'customer_name' => $conv->customer?->name ?? 'Cliente WhatsApp',
+            'phone' => $conv->phone,
+            'display_phone' => $conv->customer?->phone ?: $conv->phone,
+            'status' => $conv->status,
+            'status_label' => WhatsAppConversation::statusOptions()[$conv->status] ?? $conv->status,
+            'assigned_user_id' => $conv->assigned_user_id,
+            'assigned_user_name' => $conv->assignedUser?->name,
+            'assigned_area' => $conv->assigned_area,
+            'assigned_area_label' => $conv->assigned_area ? (User::areaOptions()[$conv->assigned_area] ?? $conv->assigned_area) : 'Sin área',
+            'last_message_preview' => $conv->last_message_preview ?? 'Conversación iniciada',
+            'last_message_at_formatted' => $conv->last_message_at?->format('d/m H:i') ?? $conv->created_at?->format('d/m H:i'),
+            'unread_count' => (int) $conv->unread_count,
+            'within_24h_window' => $conv->isWithin24HourWindow(),
+            'is_simulated' => (bool) $conv->is_simulated,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $recentOrders
+     * @return array<string, mixed>
+     */
+    private function serializeConversationDetail(WhatsAppConversation $conv, array $recentOrders): array
+    {
+        return [
+            ...$this->serializeConversationSummary($conv),
+            'last_inbound_at_formatted' => $conv->last_inbound_at?->format('d/m/Y H:i'),
+            'customer' => $conv->customer ? [
+                'id' => $conv->customer->id,
+                'name' => $conv->customer->name,
+                'phone' => $conv->customer->phone ?: $conv->phone,
+                'email' => $conv->customer->email ?? '',
+                'city' => $conv->customer->city ?? '',
+                'state' => $conv->customer->state ?? '',
+                'source' => $conv->customer->source,
+                'whatsapp_url' => $conv->customer->whatsapp_url,
+                'notes' => $conv->customer->notes ?? '',
+            ] : null,
+            'recent_orders' => $recentOrders,
+            'messages' => $conv->messages->map(fn (WhatsAppMessage $msg) => [
+                'id' => $msg->id,
+                'direction' => $msg->direction,
+                'message_type' => $msg->message_type,
+                'body' => $msg->body,
+                'template_name' => $msg->template_name,
+                'status' => $msg->status,
+                'status_label' => $this->messageStatusLabel($msg->status),
+                'sender_name' => $msg->sender?->name,
+                'sent_at_formatted' => ($msg->sent_at ?? $msg->created_at)?->format('d/m/Y H:i'),
+            ])->values()->all(),
+        ];
+    }
+
+    private function messageStatusLabel(?string $status): string
+    {
+        return match ($status) {
+            WhatsAppMessage::STATUS_SIMULATED => 'Simulado',
+            WhatsAppMessage::STATUS_SENT => 'Enviado',
+            WhatsAppMessage::STATUS_DELIVERED => 'Entregado',
+            WhatsAppMessage::STATUS_READ => 'Leído',
+            WhatsAppMessage::STATUS_FAILED => 'Fallido',
+            WhatsAppMessage::STATUS_QUEUED => 'En cola',
+            default => (string) $status,
+        };
+    }
+}

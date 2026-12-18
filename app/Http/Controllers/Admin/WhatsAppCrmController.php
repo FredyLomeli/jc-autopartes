@@ -1,0 +1,164 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\User;
+use App\Models\WhatsAppConversation;
+use App\Models\WhatsAppMessage;
+use App\Services\WhatsApp\WhatsAppCrmService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class WhatsAppCrmController extends Controller
+{
+    public function __construct(
+        private readonly WhatsAppCrmService $crmService
+    ) {}
+
+    public function index(Request $request): Response
+    {
+        $filters = $request->only(['scope', 'status', 'area', 'search', 'conversation']);
+
+        if ($request->filled('conversation')) {
+            $conv = WhatsAppConversation::query()->find((int) $request->input('conversation'));
+            if ($conv) {
+                $this->crmService->markAsRead($conv);
+            }
+        }
+
+        return Inertia::render('Admin/WhatsApp/Index', $this->crmService->getInboxData(
+            $request->user(),
+            $filters
+        ));
+    }
+
+    public function openForCustomer(Request $request, Customer $customer): RedirectResponse
+    {
+        try {
+            $conversation = $this->crmService->openOrCreateConversationForCustomer(
+                $customer,
+                $request->user()
+            );
+
+            return redirect()
+                ->route('admin.crm.index', ['conversation' => $conversation->id])
+                ->with('success', "Conversación abierta para {$customer->name}.");
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function simulateInbound(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'phone' => ['required', 'string', 'max:32'],
+            'sender_name' => ['nullable', 'string', 'max:140'],
+            'body' => ['required', 'string', 'max:2000'],
+            'preferred_area' => ['nullable', 'string', Rule::in(array_keys(User::areaOptions()))],
+        ], [
+            'phone.required' => 'Ingresa un teléfono de WhatsApp para simular el mensaje.',
+            'body.required' => 'Escribe el contenido del mensaje simulado.',
+        ]);
+
+        try {
+            $conversation = $this->crmService->receiveInboundMessage(
+                $validated['phone'],
+                $validated['body'],
+                $validated['sender_name'] ?? null,
+                $validated['preferred_area'] ?? null,
+                true,
+                ['simulated_by_user_id' => $request->user()?->id]
+            );
+
+            return redirect()
+                ->route('admin.crm.index', ['conversation' => $conversation->id])
+                ->with('success', 'Mensaje entrante simulado recibido en la bandeja CRM.');
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function sendMessage(Request $request, WhatsAppConversation $conversation): RedirectResponse
+    {
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:2000'],
+            'message_type' => ['required', 'string', Rule::in([
+                WhatsAppMessage::TYPE_TEXT,
+                WhatsAppMessage::TYPE_TEMPLATE,
+                WhatsAppMessage::TYPE_NOTE,
+            ])],
+            'template_name' => ['nullable', 'string', 'max:120'],
+        ], [
+            'body.required' => 'Escribe un mensaje o nota antes de enviar.',
+        ]);
+
+        try {
+            $this->crmService->sendOutboundMessage(
+                $conversation,
+                $request->user(),
+                $validated['body'],
+                $validated['message_type'],
+                $validated['template_name'] ?? null
+            );
+
+            return redirect()
+                ->route('admin.crm.index', ['conversation' => $conversation->id])
+                ->with('success', $validated['message_type'] === WhatsAppMessage::TYPE_NOTE
+                    ? 'Nota interna guardada.'
+                    : 'Mensaje enviado en modo simulado.');
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function updateAssignment(Request $request, WhatsAppConversation $conversation): RedirectResponse
+    {
+        $validated = $request->validate([
+            'assigned_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'assigned_area' => ['nullable', 'string', Rule::in(array_keys(User::areaOptions()))],
+            'status' => ['nullable', 'string', Rule::in(array_keys(WhatsAppConversation::statusOptions()))],
+            'auto_assign' => ['nullable', 'boolean'],
+        ]);
+
+        if (! empty($validated['auto_assign'])) {
+            $area = $validated['assigned_area'] ?? $conversation->assigned_area;
+            $assigned = $this->crmService->autoAssignRoundRobin($conversation, $area);
+
+            if (! empty($validated['status'])) {
+                $conversation->update(['status' => $validated['status']]);
+            }
+
+            return redirect()
+                ->route('admin.crm.index', ['conversation' => $conversation->id])
+                ->with(
+                    $assigned ? 'success' : 'error',
+                    $assigned
+                        ? "Conversación asignada automáticamente a {$assigned->name}."
+                        : 'No hay asesores activos disponibles para reparto automático en CRM.'
+                );
+        }
+
+        $this->crmService->assignConversation(
+            $conversation,
+            $validated['assigned_user_id'] ?? null,
+            $validated['assigned_area'] ?? null,
+            $validated['status'] ?? null
+        );
+
+        return redirect()
+            ->route('admin.crm.index', ['conversation' => $conversation->id])
+            ->with('success', 'Asignación y estado de la conversación actualizados.');
+    }
+
+    public function markRead(WhatsAppConversation $conversation): RedirectResponse
+    {
+        $this->crmService->markAsRead($conversation);
+
+        return redirect()->route('admin.crm.index', ['conversation' => $conversation->id]);
+    }
+}

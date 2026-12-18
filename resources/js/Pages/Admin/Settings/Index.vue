@@ -617,6 +617,25 @@ const previewMlPrice = () => {
 
                     <div class="space-y-4">
                         <div>
+                            <label for="company-youtube-url" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Video Institucional de YouTube (Portada)
+                            </label>
+                            <input
+                                id="company-youtube-url"
+                                v-model="form.settings.company_youtube_url"
+                                type="url"
+                                placeholder="https://www.youtube.com/watch?v=... o https://youtu.be/..."
+                                class="w-full rounded-base border-gray-300 text-sm focus:border-primary focus:ring-primary"
+                            />
+                            <p v-if="form.errors['settings.company_youtube_url']" class="text-xs text-rose-600 mt-1 font-semibold">
+                                {{ form.errors['settings.company_youtube_url'] }}
+                            </p>
+                            <p class="text-[11px] text-gray-500 mt-1">
+                                Opcional. Se muestra entre «Identidad y Respaldo» y «Nuestra Filosofía Empresarial». Déjalo vacío para ocultarlo.
+                            </p>
+                        </div>
+
+                        <div>
                             <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nuestra Misión</label>
                             <textarea
                                 v-model="form.settings.company_mission"

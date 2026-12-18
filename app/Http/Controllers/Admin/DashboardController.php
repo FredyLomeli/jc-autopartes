@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\AdminDashboardService;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -13,9 +14,9 @@ class DashboardController extends Controller
         private readonly AdminDashboardService $dashboardService,
     ) {}
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        $data = $this->dashboardService->getDashboardData();
+        $data = $this->dashboardService->getDashboardData($request->user());
 
         return Inertia::render('Admin/Dashboard', $data);
     }

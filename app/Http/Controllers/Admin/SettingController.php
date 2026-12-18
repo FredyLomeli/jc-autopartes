@@ -64,6 +64,7 @@ class SettingController extends Controller
         $mlPublishConfig = $this->settingService->getMercadoLibrePublishConfig();
         $settings[CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS] = $mlPublishConfig['auto_publish_new_products'] ? '1' : '0';
         $settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE] = $mlPublishConfig['default_listing_type'];
+        $settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL] = (string) ($settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL] ?? '');
 
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
@@ -119,6 +120,17 @@ class SettingController extends Controller
             'settings.' . CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS => ['nullable', 'in:3,6'],
             'settings.' . CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS => ['nullable'],
             'settings.' . CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE => ['nullable', 'in:gold_special,gold_pro'],
+            'settings.' . CompanySettingService::KEY_COMPANY_YOUTUBE_URL => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && $this->settingService->extractYoutubeVideoId($clean) === null) {
+                        $fail('Ingresa una liga válida de YouTube (ej. youtube.com/watch?v=... o youtu.be/...).');
+                    }
+                },
+            ],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -186,6 +198,16 @@ class SettingController extends Controller
                 'label' => 'Tipo de publicación predeterminada en Mercado Libre',
             ]);
             unset($settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE]);
+        }
+
+        if (array_key_exists(CompanySettingService::KEY_COMPANY_YOUTUBE_URL, $settings)) {
+            $youtubeUrl = trim((string) ($settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL] ?? ''));
+            $this->settingService->set(CompanySettingService::KEY_COMPANY_YOUTUBE_URL, $youtubeUrl, [
+                'group' => 'philosophy',
+                'type' => 'string',
+                'label' => 'Video Institucional de YouTube (Portada)',
+            ]);
+            unset($settings[CompanySettingService::KEY_COMPANY_YOUTUBE_URL]);
         }
 
         $this->settingService->updateMany($settings);

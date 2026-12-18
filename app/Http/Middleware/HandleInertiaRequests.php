@@ -29,10 +29,24 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user ? [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->role ?? \App\Models\User::ROLE_ADMIN,
+                    'role_label' => $user->roleLabel(),
+                    'area' => $user->area ?? \App\Models\User::AREA_ADMIN,
+                    'area_label' => $user->areaLabel(),
+                    'is_active' => (bool) ($user->is_active ?? true),
+                    'available_for_crm' => (bool) ($user->available_for_crm ?? true),
+                    'is_admin' => $user->isAdmin(),
+                    'allowed_modules' => $user->allowedModules(),
+                ] : null,
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

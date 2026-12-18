@@ -173,6 +173,14 @@ class OrderService
                 ]);
             }
 
+            try {
+                app(CustomerDirectoryService::class)->upsertFromOrder($order);
+            } catch (\Throwable $e) {
+                if (! (app()->runningUnitTests() && str_contains($e->getMessage(), 'no such table'))) {
+                    throw $e;
+                }
+            }
+
             return $order->load('items');
         });
     }

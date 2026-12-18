@@ -439,14 +439,29 @@
     <!-- 4. SECCIÓN: FILOSOFÍA INSTITUCIONAL Y QUIÉNES SOMOS (Ancla #nosotros) -->
     <section id="nosotros" class="bg-white py-16 border-b border-gray-100">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="text-center max-w-3xl mx-auto mb-12">
+            <div class="text-center max-w-4xl mx-auto mb-12">
                 <span class="inline-block px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-primary/10 text-primary border border-primary/20 mb-3">
                     Identidad y Respaldo
                 </span>
+
+                @if(!empty($youtubeEmbedUrl))
+                    <div class="max-w-3xl mx-auto mt-4 mb-8 rounded-2xl overflow-hidden shadow-lg border border-gray-200 aspect-video bg-black">
+                        <iframe
+                            src="{{ $youtubeEmbedUrl }}"
+                            title="Video Institucional {{ $companySettings['company_name'] ?? 'JC Autopartes' }}"
+                            class="w-full h-full"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                            allowfullscreen
+                            loading="lazy"
+                            referrerpolicy="strict-origin-when-cross-origin"
+                        ></iframe>
+                    </div>
+                @endif
+
                 <h2 class="text-3xl sm:text-4xl font-black text-dark tracking-tight">
                     Nuestra Filosofía Empresarial
                 </h2>
-                <p class="text-gray-600 text-sm sm:text-base mt-2">
+                <p class="text-gray-600 text-sm sm:text-base mt-2 max-w-2xl mx-auto">
                     {{ $companySettings['company_slogan'] ?? 'Soluciones exactas que le devuelven la vida a tu auto.' }}
                 </p>
             </div>
@@ -455,28 +470,22 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-12 max-w-5xl mx-auto">
                 <!-- Misión -->
                 <div class="bg-surface rounded-2xl p-8 border border-gray-200 shadow-sm relative overflow-hidden group hover:border-primary transition">
-                    <div class="w-12 h-12 rounded-xl bg-primary text-white flex items-center justify-center font-black text-xl mb-5 shadow">
-                        🎯
-                    </div>
-                    <h3 class="text-xl font-black text-dark mb-3">Nuestra Misión</h3>
-                    <p class="text-gray-600 text-sm sm:text-base leading-relaxed">
+                    <h3 class="text-xl font-black text-dark mb-4 text-center">Nuestra Misión</h3>
+                    <p class="text-gray-600 text-sm sm:text-base leading-relaxed text-justify">
                         {{ $companySettings['company_mission'] ?? 'Encontrar la solución exacta para cada vehículo que llega a nuestras manos. Nos apasiona devolverle la movilidad a nuestros clientes brindándoles la refacción precisa, asesoría técnica experta y la tranquilidad de una garantía real que genera absoluta confianza.' }}
                     </p>
                 </div>
 
                 <!-- Visión -->
                 <div class="bg-surface rounded-2xl p-8 border border-gray-200 shadow-sm relative overflow-hidden group hover:border-primary transition">
-                    <div class="w-12 h-12 rounded-xl bg-dark text-white flex items-center justify-center font-black text-xl mb-5 shadow">
-                        🚀
-                    </div>
-                    <h3 class="text-xl font-black text-dark mb-3">Nuestra Visión</h3>
-                    <p class="text-gray-600 text-sm sm:text-base leading-relaxed">
+                    <h3 class="text-xl font-black text-dark mb-4 text-center">Nuestra Visión</h3>
+                    <p class="text-gray-600 text-sm sm:text-base leading-relaxed text-justify">
                         {{ $companySettings['company_vision'] ?? 'Ser la opción más eficaz y ágil para dar nueva vida a cualquier vehículo en la región, posicionándonos como el proveedor preferido en el mercado local y un referente nacional en e-commerce automotriz, respaldados por tecnología de vanguardia, procesos digitalizados y atención humana de excelencia.' }}
                     </p>
                 </div>
             </div>
 
-            <!-- Valores Institucionales (01 al 05) -->
+            <!-- Valores Institucionales -->
             @if(!empty($valuesList))
                 <div class="max-w-5xl mx-auto">
                     <h3 class="text-center text-xs font-black uppercase tracking-widest text-gray-400 mb-6">
@@ -485,9 +494,8 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                         @foreach($valuesList as $val)
                             <div class="bg-white rounded-xl p-4 border border-gray-200 shadow-xs hover:border-primary transition text-center sm:text-left">
-                                <span class="text-primary font-black text-xs block mb-1">{{ $val['num'] ?? '•' }}</span>
                                 <h4 class="font-extrabold text-dark text-sm leading-snug">{{ $val['title'] ?? '' }}</h4>
-                                <p class="text-xs text-gray-500 mt-1 leading-normal">{{ $val['desc'] ?? '' }}</p>
+                                <p class="text-xs text-gray-500 mt-1.5 leading-normal">{{ $val['desc'] ?? '' }}</p>
                             </div>
                         @endforeach
                     </div>

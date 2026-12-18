@@ -172,6 +172,13 @@ class SiteSettingsSeeder extends Seeder
 
             // Filosofía Empresarial 2026 (Juan Carlos Barba)
             [
+                'key' => 'company_youtube_url',
+                'value' => '',
+                'group' => 'philosophy',
+                'type' => 'string',
+                'label' => 'Video Institucional de YouTube (Portada)',
+            ],
+            [
                 'key' => 'company_mission',
                 'value' => 'Encontrar la solución exacta para cada vehículo que llega a nuestras manos. Nos apasiona devolverle la movilidad a nuestros clientes brindándoles la refacción precisa, asesoría técnica experta y la tranquilidad de una garantía real que genera absoluta confianza.',
                 'group' => 'philosophy',

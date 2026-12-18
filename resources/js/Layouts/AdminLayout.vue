@@ -16,15 +16,18 @@ defineProps({
 
 const page = usePage();
 const user = computed(() => page.props.auth?.user);
+const allowedModules = computed(() => user.value?.allowed_modules ?? []);
+const canAccess = (moduleName) => !moduleName || allowedModules.value.includes(moduleName);
 const sidebarOpen = ref(false);
 
-const mainNavItems = [
+const mainNavItems = computed(() => [
     {
         name: 'Panel',
         routeName: 'admin.dashboard',
         matchPrefix: '/admin',
         exact: true,
         badge: null,
+        module: 'dashboard',
     },
     {
         name: 'Artículos',
@@ -32,6 +35,7 @@ const mainNavItems = [
         matchPrefix: '/admin/articulos',
         exact: false,
         badge: null,
+        module: 'products',
     },
     {
         name: 'Pedidos',
@@ -39,6 +43,7 @@ const mainNavItems = [
         matchPrefix: '/admin/pedidos',
         exact: false,
         badge: null,
+        module: 'orders',
     },
     {
         name: 'Reportes y Canales',
@@ -46,43 +51,64 @@ const mainNavItems = [
         matchPrefix: '/admin/reportes',
         exact: false,
         badge: null,
+        module: 'reports',
     },
     {
         name: 'Clientes',
         routeName: 'admin.customers.index',
         matchPrefix: '/admin/clientes',
         exact: false,
-        badge: 'Próximamente',
+        badge: null,
+        module: 'customers',
     },
-];
+    {
+        name: 'CRM WhatsApp',
+        routeName: 'admin.crm.index',
+        matchPrefix: '/admin/crm',
+        exact: false,
+        badge: 'Simulado',
+        module: 'crm',
+    },
+].filter((item) => canAccess(item.module)));
 
-const settingSubItems = [
+const settingSubItems = computed(() => [
     {
         name: 'Información de Empresa',
         routeName: 'admin.settings.index',
         matchPrefix: '/admin/ajustes',
+        module: 'settings',
+    },
+    {
+        name: 'Equipo y Roles',
+        routeName: 'admin.team.index',
+        matchPrefix: '/admin/equipo',
+        module: 'team',
     },
     {
         name: 'Banners de Inicio',
         routeName: 'admin.banners.index',
         matchPrefix: '/admin/banners',
+        module: 'settings',
     },
     {
         name: 'Logotipos de Marcas',
         routeName: 'admin.brand-logos.index',
         matchPrefix: '/admin/marcas',
+        module: 'settings',
     },
     {
         name: 'Preguntas Frecuentes',
         routeName: 'admin.faqs.index',
         matchPrefix: '/admin/faqs',
+        module: 'settings',
     },
     {
         name: 'Promociones y Cupones',
         routeName: 'admin.promotions.index',
         matchPrefix: '/admin/promociones',
+        module: 'settings',
     },
-];
+].filter((item) => canAccess(item.module)));
 
 const isCurrent = (item) => {
     const currentUrl = page.url.split('?')[0];
@@ -95,7 +121,7 @@ const isCurrent = (item) => {
 // Determinar si alguna sub-ruta de ajustes está activa
 const isSettingsActive = computed(() => {
     const currentUrl = page.url.split('?')[0];
-    return settingSubItems.some(sub => currentUrl.startsWith(sub.matchPrefix));
+    return settingSubItems.value.some(sub => currentUrl.startsWith(sub.matchPrefix));
 });
 
 const settingsOpen = ref(true); // Abierto por defecto o interactivo
@@ -170,7 +196,7 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                     </Link>
 
                     <!-- Grupo Colapsable / Sección: Ajustes del Sitio -->
-                    <div class="pt-3">
+                    <div v-if="settingSubItems.length > 0" class="pt-3">
                         <button
                             type="button"
                             @click="settingsOpen = !settingsOpen"
@@ -227,6 +253,9 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                 <div class="px-1 text-xs">
                     <p class="font-bold text-white truncate">{{ user?.name }}</p>
                     <p class="text-gray-400 truncate">{{ user?.email }}</p>
+                    <p v-if="user?.role_label" class="text-[11px] font-semibold text-primary truncate mt-0.5">
+                        {{ user.role_label }} · {{ user.area_label }}
+                    </p>
                 </div>
 
                 <Link
