@@ -98,11 +98,12 @@ class ProductDimensionsAuditService
             $fresh = Product::query()->lockForUpdate()->findOrFail($product->id);
 
             $fresh->update([
-                'weight_kg' => round((float) $data['weight_kg'], 2),
+                'weight_kg' => round((float) $data['weight_kg'], 3),
                 'length_cm' => round((float) $data['length_cm'], 2),
                 'width_cm' => round((float) $data['width_cm'], 2),
                 'height_cm' => round((float) $data['height_cm'], 2),
                 'dimensions_locked' => $locked,
+                'dimensions_source_incomplete' => false,
                 'mercadolibre_sync_status' => ! empty($fresh->mercadolibre_id) ? 'pending' : $fresh->mercadolibre_sync_status,
             ]);
 
@@ -359,7 +360,7 @@ class ProductDimensionsAuditService
             $reason = 'Falta peso o dimensión (>0)';
             $severity = 'critical';
         } elseif ($product->dimensions_source_incomplete) {
-            $reason = 'Sin medidas/peso en ML (usó estimado)';
+            $reason = 'Sin medidas confirmadas en ML (usó estimado)';
             $severity = 'warning';
         } elseif ($product->category === 'Motores' && $weight < self::MOTOR_MIN_WEIGHT_KG) {
             $reason = 'Motor con peso sospechosamente bajo (<50 kg)';

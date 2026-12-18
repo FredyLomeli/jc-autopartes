@@ -216,4 +216,72 @@ class MercadoLibreServiceTest extends TestCase
         $resolved = $this->app->make(MarketplaceClient::class);
         $this->assertInstanceOf(MercadoLibreClient::class, $resolved);
     }
+
+    public function test_client_upload_picture_posts_multipart_file_and_returns_id(): void
+    {
+        Http::fake([
+            'https://api.mercadolibre.com/pictures/items/upload' => Http::response([
+                'id' => '777888-MLM123',
+                'variations' => [
+                    ['secure_url' => 'https://http2.mlstatic.com/D_777888-O.jpg'],
+                ],
+            ], 201),
+        ]);
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'ml_pic_');
+        $this->assertNotFalse($tmpFile);
+        file_put_contents($tmpFile, 'fake-image-bytes');
+
+        try {
+            $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+            $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
+
+            $client = new MercadoLibreClient($oauthMock);
+            $result = $client->uploadPicture($tmpFile);
+
+            $this->assertSame('777888-MLM123', $result['id']);
+            $this->assertSame('https://http2.mlstatic.com/D_777888-O.jpg', $result['url']);
+
+            Http::assertSent(fn ($request) => $request->url() === 'https://api.mercadolibre.com/pictures/items/upload'
+                && $request->method() === 'POST'
+                && $request->isMultipart());
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    public function test_client_upload_picture_throws_when_file_missing(): void
+    {
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
+
+        $client = new MercadoLibreClient($oauthMock);
+
+        $this->expectException(\RuntimeException::class);
+        $client->uploadPicture('/tmp/non-existent-ml-picture-file.jpg');
+    }
+
+    public function test_client_predict_categories_and_fetch_category_attributes(): void
+    {
+        Http::fake([
+            'https://api.mercadolibre.com/sites/MLM/domain_discovery/search*' => Http::response([
+                ['category_id' => 'MLM100676', 'category_name' => 'Puertas'],
+            ], 200),
+            'https://api.mercadolibre.com/categories/MLM100676/attributes' => Http::response([
+                ['id' => 'SIDE', 'name' => 'Lado', 'tags' => ['required' => true]],
+            ], 200),
+        ]);
+
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getValidAccessToken')->willReturn(null);
+
+        $client = new MercadoLibreClient($oauthMock);
+        $predicted = $client->predictCategories('Puerta Versa', 5);
+        $attrs = $client->fetchCategoryAttributes('MLM100676');
+
+        $this->assertCount(1, $predicted);
+        $this->assertSame('MLM100676', $predicted[0]['category_id']);
+        $this->assertCount(1, $attrs);
+        $this->assertSame('SIDE', $attrs[0]['id']);
+    }
 }

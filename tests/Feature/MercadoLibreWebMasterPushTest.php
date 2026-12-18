@@ -6,17 +6,21 @@ use App\Exceptions\MercadoLibreRateLimitException;
 use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\MarketplaceToken;
 use App\Models\Product;
+use App\Models\ProductPhoto;
 use App\Models\User;
+use App\Services\AdminProductService;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreProductPushService;
 use App\Services\PriceService;
 use App\Services\ProductDimensionsAuditService;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class MercadoLibreWebMasterPushTest extends TestCase
@@ -347,5 +351,480 @@ class MercadoLibreWebMasterPushTest extends TestCase
                 ->where('mercadolibreStatus.connected', true)
                 ->where('mercadolibreSyncState.auto_sync_enabled', true)
             );
+    }
+
+    public function test_full_push_uploads_local_photos_and_reuses_existing_ml_picture_ids(): void
+    {
+        $this->connectMeli();
+        Storage::fake('public');
+        Queue::fake([SyncProductToMercadoLibreJob::class]);
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM606060',
+            'title' => 'Espejo Lateral Mazda 3 2020',
+            'slug' => 'espejo-mazda-3-2020',
+            'sku' => 'MA320-ESP',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Mazda',
+            'vehicle_model' => '3',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 1000.00,
+            'mercadolibre_price' => 1288.89,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => 'https://http2.mlstatic.com/D_111-O.jpg',
+            'sort_order' => 1,
+        ]);
+
+        $uploadedFile = UploadedFile::fake()->image('espejo-nuevo.jpg', 800, 600);
+
+        $updated = app(AdminProductService::class)->updateProduct($product, [
+            'sku' => 'MA320-ESP',
+            'mercadolibre_id' => 'MLM606060',
+            'title' => 'Espejo Lateral Mazda 3 2020',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Mazda',
+            'vehicle_model' => '3',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 1000.00,
+            'mercadolibre_price' => 1288.89,
+            'stock' => 1,
+            'status' => 'published',
+            'photo_urls' => ['https://http2.mlstatic.com/D_111-O.jpg'],
+        ], [$uploadedFile]);
+
+        $this->assertCount(2, $updated->photos);
+        Queue::assertPushed(SyncProductToMercadoLibreJob::class);
+
+        Http::fake([
+            'https://api.mercadolibre.com/pictures/items/upload' => Http::response([
+                'id' => '999-NEW-PIC',
+                'variations' => [
+                    ['secure_url' => 'https://http2.mlstatic.com/D_999-O.jpg'],
+                ],
+            ], 201),
+            'https://api.mercadolibre.com/items/MLM606060' => Http::sequence()
+                ->push([
+                    'id' => 'MLM606060',
+                    'title' => 'Espejo Lateral Mazda 3 2020',
+                    'status' => 'active',
+                    'price' => 1288.89,
+                    'available_quantity' => 1,
+                    'sold_quantity' => 0,
+                    'attributes' => [
+                        ['id' => 'SELLER_SKU', 'value_name' => 'MA320-ESP'],
+                    ],
+                    'pictures' => [
+                        ['id' => '111-MLM', 'secure_url' => 'https://http2.mlstatic.com/D_111-O.jpg'],
+                    ],
+                ], 200)
+                ->push(['id' => 'MLM606060', 'status' => 'active'], 200)
+                ->push([
+                    'id' => 'MLM606060',
+                    'title' => 'Espejo Lateral Mazda 3 2020',
+                    'status' => 'active',
+                    'price' => 1288.89,
+                    'available_quantity' => 1,
+                    'sold_quantity' => 0,
+                    'attributes' => [
+                        ['id' => 'SELLER_SKU', 'value_name' => 'MA320-ESP'],
+                    ],
+                    'pictures' => [
+                        ['id' => '111-MLM', 'secure_url' => 'https://http2.mlstatic.com/D_111-O.jpg'],
+                        ['id' => '999-NEW-PIC', 'secure_url' => 'https://http2.mlstatic.com/D_999-O.jpg'],
+                    ],
+                ], 200),
+        ]);
+
+        $pushService = app(MercadoLibreProductPushService::class);
+        $firstResult = $pushService->pushProduct($updated->fresh('photos'), MercadoLibreProductPushService::MODE_FULL);
+        $this->assertSame('synced', $firstResult['status']);
+
+        $persistedIds = $updated->fresh('photos')->photos->pluck('mercadolibre_picture_id')->all();
+        $this->assertSame(['111-MLM', '999-NEW-PIC'], $persistedIds);
+
+        Http::assertSent(function ($request) {
+            if ($request->method() !== 'PUT') {
+                return false;
+            }
+
+            return ($request['pictures'] ?? []) === [
+                ['id' => '111-MLM'],
+                ['id' => '999-NEW-PIC'],
+            ];
+        });
+
+        // Segunda ejecución sin cambios en fotos ni campos: no vuelve a subir ni a enviar PUT
+        $secondResult = $pushService->pushProduct($updated->fresh('photos'), MercadoLibreProductPushService::MODE_FULL);
+        $this->assertSame('synced', $secondResult['status']);
+
+        $uploadRequests = collect(Http::recorded())->filter(
+            fn ($pair) => str_contains($pair[0]->url(), '/pictures/items/upload')
+        );
+        $this->assertCount(1, $uploadRequests);
+    }
+
+    public function test_full_push_sends_reordered_pictures_without_reuploading(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM707070',
+            'title' => 'Fascia Delantera Kia Forte 2021',
+            'slug' => 'fascia-kia-forte-2021',
+            'sku' => 'KIFOR21-FAS',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Kia',
+            'vehicle_model' => 'Forte',
+            'year_start' => 2021,
+            'year_end' => 2023,
+            'condition' => 'A',
+            'price' => 1000.00,
+            'mercadolibre_price' => 1288.89,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => 'storage/products/foto-a.jpg',
+            'mercadolibre_picture_id' => 'PIC-A',
+            'sort_order' => 1,
+        ]);
+        ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => 'storage/products/foto-b.jpg',
+            'mercadolibre_picture_id' => 'PIC-B',
+            'sort_order' => 2,
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM707070' => Http::sequence()
+                ->push([
+                    'id' => 'MLM707070',
+                    'title' => 'Fascia Delantera Kia Forte 2021',
+                    'status' => 'active',
+                    'price' => 1288.89,
+                    'available_quantity' => 1,
+                    'sold_quantity' => 0,
+                    'attributes' => [
+                        ['id' => 'SELLER_SKU', 'value_name' => 'KIFOR21-FAS'],
+                    ],
+                    'pictures' => [
+                        ['id' => 'PIC-B', 'secure_url' => 'https://http2.mlstatic.com/D_B.jpg'],
+                        ['id' => 'PIC-A', 'secure_url' => 'https://http2.mlstatic.com/D_A.jpg'],
+                    ],
+                ], 200)
+                ->push(['id' => 'MLM707070', 'status' => 'active'], 200),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->pushProduct(
+            $product->fresh('photos'),
+            MercadoLibreProductPushService::MODE_FULL
+        );
+
+        $this->assertSame('synced', $result['status']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/pictures/items/upload'));
+        Http::assertSent(fn ($request) => $request->method() === 'PUT' && ($request['pictures'] ?? []) === [
+            ['id' => 'PIC-A'],
+            ['id' => 'PIC-B'],
+        ]);
+    }
+
+    public function test_full_push_falls_back_cleanly_if_ml_rejects_pictures_update(): void
+    {
+        $this->connectMeli();
+        Storage::fake('public');
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM808080',
+            'title' => 'Bomba Gasolina Nissan Versa 2020',
+            'slug' => 'bomba-versa-2020',
+            'sku' => 'NIVER20-BOM',
+            'category' => 'Partes de Motor e Inyección',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Versa',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 900.00,
+            'mercadolibre_price' => 1160.00,
+            'stock' => 2,
+            'status' => 'published',
+        ]);
+
+        $storedPath = UploadedFile::fake()->image('bomba.jpg', 600, 600)->store('products', 'public');
+        ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => 'storage/' . $storedPath,
+            'sort_order' => 1,
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/pictures/items/upload' => Http::response(['id' => 'PIC-LOCAL-1'], 201),
+            'https://api.mercadolibre.com/items/MLM808080' => Http::sequence()
+                ->push([
+                    'id' => 'MLM808080',
+                    'title' => 'Bomba Gasolina Nissan Versa 2020',
+                    'status' => 'active',
+                    'price' => 1000.00,
+                    'available_quantity' => 2,
+                    'sold_quantity' => 1,
+                    'attributes' => [
+                        ['id' => 'SELLER_SKU', 'value_name' => 'NIVER20-BOM'],
+                    ],
+                    'pictures' => [],
+                ], 200)
+                ->push(['message' => 'Item pictures are not modifiable'], 400)
+                ->push(['id' => 'MLM808080', 'status' => 'active'], 200),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->pushProduct(
+            $product->fresh('photos'),
+            MercadoLibreProductPushService::MODE_FULL
+        );
+
+        $this->assertSame('partial', $result['status']);
+        $this->assertStringContainsString('fotografías', $result['message']);
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && ! array_key_exists('pictures', $request->data())
+            && (float) ($request['price'] ?? 0) === 1160.0);
+    }
+
+    public function test_cannot_delete_product_linked_to_mercadolibre_until_unlinked(): void
+    {
+        $admin = User::factory()->create();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM123456',
+            'mercadolibre_permalink' => 'https://articulo.mercadolibre.com.mx/MLM-123456-test.html',
+            'title' => 'Cofre Nissan Sentra 2020',
+            'slug' => 'cofre-sentra-2020',
+            'sku' => 'NISEN20-COF',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Sentra',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 4500.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        // Bloqueado mientras conserve mercadolibre_id
+        $this->actingAs($admin)
+            ->delete(route('admin.products.destroy', $product))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseHas('products', ['id' => $product->id]);
+
+        // Desvincular de ML
+        $this->actingAs($admin)
+            ->post(route('admin.products.unlink-meli', $product))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertNull($product->fresh()->mercadolibre_id);
+
+        // Ahora sí permite eliminar del catálogo web
+        $this->actingAs($admin)
+            ->delete(route('admin.products.destroy', $product))
+            ->assertRedirect(route('admin.products.index'))
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('products', ['id' => $product->id]);
+    }
+
+    public function test_full_push_falls_back_to_paused_status_if_ml_rejects_zero_quantity_on_pause(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM999111',
+            'title' => 'Alternador Toyota Corolla 2019',
+            'slug' => 'alternador-corolla-2019',
+            'sku' => 'TOCOR19-ALT',
+            'category' => 'Eléctrico y Sensores',
+            'vehicle_brand' => 'Toyota',
+            'vehicle_model' => 'Corolla',
+            'year_start' => 2019,
+            'year_end' => 2021,
+            'condition' => 'A',
+            'price' => 1500.00,
+            'mercadolibre_price' => 1933.33,
+            'stock' => 0,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM999111' => Http::sequence()
+                ->push([
+                    'id' => 'MLM999111',
+                    'title' => 'Alternador Toyota Corolla 2019',
+                    'status' => 'active',
+                    'price' => 1933.33,
+                    'available_quantity' => 1,
+                    'sold_quantity' => 0,
+                    'attributes' => [
+                        ['id' => 'SELLER_SKU', 'value_name' => 'TOCOR19-ALT'],
+                    ],
+                ], 200)
+                ->push(['message' => 'available_quantity must be >= 1'], 400)
+                ->push(['id' => 'MLM999111', 'status' => 'paused'], 200),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->pushProduct(
+            $product,
+            MercadoLibreProductPushService::MODE_FULL
+        );
+
+        $this->assertSame('partial', $result['status']);
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && ! array_key_exists('available_quantity', $request->data())
+            && ($request['status'] ?? null) === 'paused');
+    }
+
+    public function test_update_preserves_existing_mercadolibre_link_and_allows_linking_when_empty(): void
+    {
+        $admin = User::factory()->create();
+
+        // 1. Artículo ya vinculado: PUT no puede sobrescribir ni borrar mercadolibre_id ni permalink
+        $linked = Product::query()->create([
+            'mercadolibre_id' => 'MLM111222333',
+            'mercadolibre_permalink' => 'https://articulo.mercadolibre.com.mx/MLM-111222333-original.html',
+            'title' => 'Salpicadera Honda Civic 2020',
+            'slug' => 'salpicadera-civic-2020',
+            'sku' => 'HOCIV20-SAL',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Honda',
+            'vehicle_model' => 'Civic',
+            'year_start' => 2020,
+            'year_end' => 2021,
+            'condition' => 'A',
+            'price' => 1900.00,
+            'stock' => 1,
+            'status' => 'draft',
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('admin.products.update', $linked), [
+                'sku' => 'HOCIV20-SAL',
+                'mercadolibre_id' => 'MLM999999999',
+                'mercadolibre_permalink' => 'https://articulo.mercadolibre.com.mx/MLM-999999999-otro.html',
+                'title' => 'Salpicadera Honda Civic 2020',
+                'category' => 'Carrocería y Colisión',
+                'vehicle_brand' => 'Honda',
+                'vehicle_model' => 'Civic',
+                'year_start' => 2020,
+                'year_end' => 2021,
+                'condition' => 'A',
+                'price' => 1900.00,
+                'stock' => 1,
+                'status' => 'draft',
+            ])
+            ->assertRedirect(route('admin.products.index'));
+
+        $this->assertSame('MLM111222333', $linked->fresh()->mercadolibre_id);
+        $this->assertSame('https://articulo.mercadolibre.com.mx/MLM-111222333-original.html', $linked->fresh()->mercadolibre_permalink);
+
+        // 2. Artículo sin vínculo previo: sí permite vincular manualmente por única vez
+        $unlinked = Product::query()->create([
+            'title' => 'Espejo Kia Rio 2021',
+            'slug' => 'espejo-kia-rio-2021',
+            'sku' => 'KIRIO21-ESP',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Kia',
+            'vehicle_model' => 'Rio',
+            'year_start' => 2021,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 1200.00,
+            'stock' => 1,
+            'status' => 'draft',
+        ]);
+
+        $this->actingAs($admin)
+            ->put(route('admin.products.update', $unlinked), [
+                'sku' => 'KIRIO21-ESP',
+                'mercadolibre_id' => 'MLM444555666',
+                'mercadolibre_permalink' => 'https://articulo.mercadolibre.com.mx/MLM-444555666-espejo.html',
+                'title' => 'Espejo Kia Rio 2021',
+                'category' => 'Carrocería y Colisión',
+                'vehicle_brand' => 'Kia',
+                'vehicle_model' => 'Rio',
+                'year_start' => 2021,
+                'year_end' => 2022,
+                'condition' => 'A',
+                'price' => 1200.00,
+                'stock' => 1,
+                'status' => 'draft',
+            ])
+            ->assertRedirect(route('admin.products.index'));
+
+        $this->assertSame('MLM444555666', $unlinked->fresh()->mercadolibre_id);
+        $this->assertSame('https://articulo.mercadolibre.com.mx/MLM-444555666-espejo.html', $unlinked->fresh()->mercadolibre_permalink);
+    }
+
+    public function test_unlinked_published_product_does_not_auto_republish_on_save(): void
+    {
+        $this->connectMeli();
+        Http::fake();
+        $admin = User::factory()->create();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM777888999',
+            'title' => 'Faro Chevrolet Chevy 2001',
+            'slug' => 'faro-chevy-2001-unlink',
+            'sku' => 'CHCHEVY-01-UNL',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'Chevrolet',
+            'vehicle_model' => 'Chevy',
+            'year_start' => 2001,
+            'year_end' => 2003,
+            'condition' => 'A',
+            'price' => 1500.00,
+            'stock' => 1,
+            'status' => 'published',
+            'mercadolibre_category_id' => 'MLM158318',
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.products.unlink-meli', $product))
+            ->assertRedirect();
+
+        $this->assertNull($product->fresh()->mercadolibre_id);
+        $this->assertSame('unlinked', $product->fresh()->mercadolibre_sync_status);
+
+        // Guardar después como publicado no debe volver a crear/publicar en ML
+        $this->actingAs($admin)
+            ->put(route('admin.products.update', $product), [
+                'sku' => 'CHCHEVY-01-UNL',
+                'title' => 'Faro Chevrolet Chevy 2001 Editado',
+                'category' => 'Iluminación',
+                'vehicle_brand' => 'Chevrolet',
+                'vehicle_model' => 'Chevy',
+                'year_start' => 2001,
+                'year_end' => 2003,
+                'condition' => 'A',
+                'price' => 1600.00,
+                'stock' => 1,
+                'status' => 'published',
+                'photo_urls' => ['https://example.com/faro.jpg'],
+            ])
+            ->assertRedirect(route('admin.products.index'));
+
+        $this->assertNull($product->fresh()->mercadolibre_id);
+        $this->assertSame('unlinked', $product->fresh()->mercadolibre_sync_status);
+        Http::assertNothingSent();
     }
 }

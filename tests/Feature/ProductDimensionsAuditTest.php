@@ -119,7 +119,8 @@ class ProductDimensionsAuditTest extends TestCase
 
         $product->refresh();
         $this->assertTrue($product->dimensions_locked);
-        $this->assertSame('145.50', (string) $product->weight_kg);
+        $this->assertFalse($product->dimensions_source_incomplete);
+        $this->assertSame('145.500', (string) $product->weight_kg);
         $this->assertSame('95.00', (string) $product->length_cm);
 
         MarketplaceRawItem::query()->create([
@@ -156,7 +157,7 @@ class ProductDimensionsAuditTest extends TestCase
         $this->assertSame('19500.00', (string) $product->mercadolibre_price);
         $this->assertSame('15129.31', (string) $product->price);
         $this->assertSame(2, $product->stock);
-        $this->assertSame('145.50', (string) $product->weight_kg);
+        $this->assertSame('145.500', (string) $product->weight_kg);
         $this->assertSame('95.00', (string) $product->length_cm);
         $this->assertSame('75.00', (string) $product->width_cm);
         $this->assertSame('80.00', (string) $product->height_cm);
@@ -190,5 +191,47 @@ class ProductDimensionsAuditTest extends TestCase
         $content = $response->streamedContent();
         $this->assertStringContainsString('CSV-MOT-1', $content);
         $this->assertStringContainsString('Motor Prueba CSV', $content);
+    }
+
+    public function test_inline_dimensions_update_preserves_three_decimal_grams_and_clears_incomplete_flag(): void
+    {
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM2410279369',
+            'sku' => 'BMX319-335',
+            'title' => 'Modulo Sensor De Alarma Bmw X3 2018-2021 2.0',
+            'slug' => 'modulo-sensor-bmw-x3',
+            'category' => 'Eléctrico y Sensores',
+            'vehicle_brand' => 'BMW',
+            'vehicle_model' => 'X3',
+            'year_start' => 2018,
+            'year_end' => 2021,
+            'condition' => 'A',
+            'price' => 1500,
+            'stock' => 1,
+            'weight_kg' => 5.0,
+            'height_cm' => 20,
+            'width_cm' => 20,
+            'length_cm' => 25,
+            'status' => 'published',
+            'dimensions_locked' => false,
+            'dimensions_source_incomplete' => true,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patch(route('admin.products.dimensions.update', $product), [
+                'weight_kg' => 1.235,
+                'length_cm' => 9,
+                'width_cm' => 33,
+                'height_cm' => 24,
+            ])
+            ->assertRedirect();
+
+        $product->refresh();
+        $this->assertTrue($product->dimensions_locked);
+        $this->assertFalse($product->dimensions_source_incomplete);
+        $this->assertSame('1.235', (string) $product->weight_kg);
+        $this->assertSame('9.00', (string) $product->length_cm);
+        $this->assertSame('33.00', (string) $product->width_cm);
+        $this->assertSame('24.00', (string) $product->height_cm);
     }
 }

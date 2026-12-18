@@ -33,6 +33,8 @@ class AdminProductService
         'id',
         'mercadolibre_id',
         'mercadolibre_permalink',
+        'mercadolibre_sync_status',
+        'mercadolibre_sync_error',
         'title',
         'slug',
         'sku',
@@ -95,6 +97,8 @@ class AdminProductService
                     'oem_number' => $product->oem_number,
                     'mercadolibre_id' => $product->mercadolibre_id,
                     'mercadolibre_permalink' => $product->mercadolibre_permalink,
+                    'mercadolibre_sync_status' => $product->mercadolibre_sync_status,
+                    'mercadolibre_sync_error' => $product->mercadolibre_sync_error,
                     'is_meli_synced' => $product->isMercadoLibreSynced(),
                     'title' => $product->title,
                     'slug' => $product->slug,
@@ -168,6 +172,11 @@ class AdminProductService
             'id' => $product->id,
             'mercadolibre_id' => $product->mercadolibre_id,
             'mercadolibre_permalink' => $product->mercadolibre_permalink,
+            'mercadolibre_category_id' => $product->mercadolibre_category_id ?? '',
+            'mercadolibre_listing_type' => $product->mercadolibre_listing_type ?? '',
+            'mercadolibre_publish_attributes' => is_array($product->mercadolibre_publish_attributes)
+                ? $product->mercadolibre_publish_attributes
+                : (object) [],
             'mercadolibre_sync_status' => $product->mercadolibre_sync_status,
             'mercadolibre_sync_error' => $product->mercadolibre_sync_error,
             'mercadolibre_pushed_at' => $product->mercadolibre_pushed_at?->toIso8601String(),
@@ -224,6 +233,9 @@ class AdminProductService
                 'sku' => strtoupper(trim((string) $validated['sku'])),
                 'mercadolibre_id' => ! empty($validated['mercadolibre_id']) ? trim((string) $validated['mercadolibre_id']) : null,
                 'mercadolibre_permalink' => ! empty($validated['mercadolibre_permalink']) ? trim((string) $validated['mercadolibre_permalink']) : null,
+                'mercadolibre_category_id' => ! empty($validated['mercadolibre_category_id']) ? strtoupper(trim((string) $validated['mercadolibre_category_id'])) : null,
+                'mercadolibre_listing_type' => ! empty($validated['mercadolibre_listing_type']) ? trim((string) $validated['mercadolibre_listing_type']) : null,
+                'mercadolibre_publish_attributes' => $this->normalizePublishAttributes($validated['mercadolibre_publish_attributes'] ?? null),
                 'part_number' => ! empty($validated['part_number']) ? trim((string) $validated['part_number']) : null,
                 'oem_number' => ! empty($validated['oem_number']) ? trim((string) $validated['oem_number']) : null,
                 'title' => trim((string) $validated['title']),
@@ -240,7 +252,7 @@ class AdminProductService
                 'mercadolibre_price' => isset($validated['mercadolibre_price']) && $validated['mercadolibre_price'] !== '' ? round((float) $validated['mercadolibre_price'], 2) : null,
                 'stock' => 0,
                 'description' => $validated['description'] ?? null,
-                'weight_kg' => $validated['weight_kg'] ?? null,
+                'weight_kg' => isset($validated['weight_kg']) && $validated['weight_kg'] !== '' ? round((float) $validated['weight_kg'], 3) : null,
                 'height_cm' => $validated['height_cm'] ?? null,
                 'width_cm' => $validated['width_cm'] ?? null,
                 'length_cm' => $validated['length_cm'] ?? null,
@@ -257,6 +269,9 @@ class AdminProductService
                 $validated['photo_urls'] ?? [],
                 $uploadedPhotos
             );
+
+            $publishPaused = filter_var($validated['publish_to_ml_paused'] ?? false, FILTER_VALIDATE_BOOL);
+            $this->dispatchOutboundMercadoLibreSync($product, isCreate: true, publishPaused: $publishPaused);
 
             app(CatalogService::class)->clearFilterOptionsCache();
 
@@ -284,11 +299,30 @@ class AdminProductService
             $dimensionsLocked = array_key_exists('dimensions_locked', $validated)
                 ? ((bool) $validated['dimensions_locked'] || $dimensionsChanged)
                 : ($product->dimensions_locked || $dimensionsChanged);
+            $hasValidDimensions = ! empty($validated['weight_kg']) && (float) $validated['weight_kg'] > 0
+                && ! empty($validated['height_cm']) && (float) $validated['height_cm'] > 0
+                && ! empty($validated['width_cm']) && (float) $validated['width_cm'] > 0
+                && ! empty($validated['length_cm']) && (float) $validated['length_cm'] > 0;
+
+            $alreadyLinkedToMl = ! empty($product->mercadolibre_id);
 
             $product->update([
                 'sku' => strtoupper(trim((string) $validated['sku'])),
-                'mercadolibre_id' => ! empty($validated['mercadolibre_id']) ? trim((string) $validated['mercadolibre_id']) : null,
-                'mercadolibre_permalink' => ! empty($validated['mercadolibre_permalink']) ? trim((string) $validated['mercadolibre_permalink']) : null,
+                'mercadolibre_id' => $alreadyLinkedToMl
+                    ? $product->mercadolibre_id
+                    : (! empty($validated['mercadolibre_id']) ? trim((string) $validated['mercadolibre_id']) : null),
+                'mercadolibre_permalink' => $alreadyLinkedToMl
+                    ? $product->mercadolibre_permalink
+                    : (! empty($validated['mercadolibre_permalink']) ? trim((string) $validated['mercadolibre_permalink']) : null),
+                'mercadolibre_category_id' => array_key_exists('mercadolibre_category_id', $validated)
+                    ? (! empty($validated['mercadolibre_category_id']) ? strtoupper(trim((string) $validated['mercadolibre_category_id'])) : null)
+                    : $product->mercadolibre_category_id,
+                'mercadolibre_listing_type' => array_key_exists('mercadolibre_listing_type', $validated)
+                    ? (! empty($validated['mercadolibre_listing_type']) ? trim((string) $validated['mercadolibre_listing_type']) : null)
+                    : $product->mercadolibre_listing_type,
+                'mercadolibre_publish_attributes' => array_key_exists('mercadolibre_publish_attributes', $validated)
+                    ? $this->normalizePublishAttributes($validated['mercadolibre_publish_attributes'])
+                    : $product->mercadolibre_publish_attributes,
                 'part_number' => ! empty($validated['part_number']) ? trim((string) $validated['part_number']) : null,
                 'oem_number' => ! empty($validated['oem_number']) ? trim((string) $validated['oem_number']) : null,
                 'title' => trim((string) $validated['title']),
@@ -305,11 +339,12 @@ class AdminProductService
                     ? ($validated['mercadolibre_price'] !== null && $validated['mercadolibre_price'] !== '' ? round((float) $validated['mercadolibre_price'], 2) : null)
                     : $product->mercadolibre_price,
                 'description' => $validated['description'] ?? null,
-                'weight_kg' => $validated['weight_kg'] ?? null,
+                'weight_kg' => isset($validated['weight_kg']) && $validated['weight_kg'] !== '' ? round((float) $validated['weight_kg'], 3) : null,
                 'height_cm' => $validated['height_cm'] ?? null,
                 'width_cm' => $validated['width_cm'] ?? null,
                 'length_cm' => $validated['length_cm'] ?? null,
                 'dimensions_locked' => $dimensionsLocked,
+                'dimensions_source_incomplete' => ($dimensionsLocked && $hasValidDimensions) ? false : (bool) $product->dimensions_source_incomplete,
                 'status' => (string) $validated['status'],
                 'is_featured' => (bool) ($validated['is_featured'] ?? false),
             ]);
@@ -318,15 +353,6 @@ class AdminProductService
             $this->priceService->setPrice($product, (float) $validated['price']);
             $this->stockService->setStock($product, (int) $validated['stock']);
 
-            if (! empty($product->mercadolibre_id)) {
-                $productId = $product->id;
-                $product->update(['mercadolibre_sync_status' => 'pending']);
-                DB::afterCommit(static fn () => SyncProductToMercadoLibreJob::dispatch(
-                    $productId,
-                    MercadoLibreProductPushService::MODE_FULL
-                )->delay(now()->addSeconds(15)));
-            }
-
             if (array_key_exists('photo_urls', $validated) || ! empty($uploadedPhotos)) {
                 $this->syncProductPhotos(
                     $product,
@@ -334,6 +360,9 @@ class AdminProductService
                     $uploadedPhotos
                 );
             }
+
+            $publishPaused = filter_var($validated['publish_to_ml_paused'] ?? false, FILTER_VALIDATE_BOOL);
+            $this->dispatchOutboundMercadoLibreSync($product, isCreate: false, publishPaused: $publishPaused);
 
             app(CatalogService::class)->clearFilterOptionsCache();
 
@@ -352,6 +381,20 @@ class AdminProductService
         });
 
         app(CatalogService::class)->clearFilterOptionsCache();
+    }
+
+    /**
+     * Desvincula un artículo de su publicación en Mercado Libre conservando los datos web locales.
+     */
+    public function unlinkMercadoLibre(Product $product): void
+    {
+        $product->update([
+            'mercadolibre_id' => null,
+            'mercadolibre_permalink' => null,
+            'mercadolibre_sync_status' => 'unlinked',
+            'mercadolibre_sync_error' => null,
+            'mercadolibre_pushed_at' => null,
+        ]);
     }
 
     /**
@@ -381,12 +424,18 @@ class AdminProductService
             $cleanPaths = [$this->defaultPlaceholderForCategory($product->category)];
         }
 
+        $existingPictureIds = $product->photos()
+            ->whereNotNull('mercadolibre_picture_id')
+            ->pluck('mercadolibre_picture_id', 'path')
+            ->all();
+
         $product->photos()->delete();
 
         foreach (array_values($cleanPaths) as $index => $path) {
             ProductPhoto::query()->create([
                 'product_id' => $product->id,
                 'path' => $path,
+                'mercadolibre_picture_id' => $existingPictureIds[$path] ?? null,
                 'alt_text' => "{$product->title} - Imagen " . ($index + 1),
                 'sort_order' => $index + 1,
             ]);
@@ -439,9 +488,16 @@ class AdminProductService
      */
     private function dimensionsModified(Product $product, array $validated): bool
     {
-        foreach (['weight_kg', 'height_cm', 'width_cm', 'length_cm'] as $field) {
-            $incoming = isset($validated[$field]) && $validated[$field] !== '' ? round((float) $validated[$field], 2) : null;
-            $current = $product->{$field} !== null ? round((float) $product->{$field}, 2) : null;
+        $precisions = [
+            'weight_kg' => 3,
+            'height_cm' => 2,
+            'width_cm' => 2,
+            'length_cm' => 2,
+        ];
+
+        foreach ($precisions as $field => $precision) {
+            $incoming = isset($validated[$field]) && $validated[$field] !== '' ? round((float) $validated[$field], $precision) : null;
+            $current = $product->{$field} !== null ? round((float) $product->{$field}, $precision) : null;
 
             if ($incoming !== $current) {
                 return true;
@@ -449,5 +505,70 @@ class AdminProductService
         }
 
         return false;
+    }
+
+    /**
+     * Limpia el mapa de atributos extras de categoría ML eliminando valores vacíos.
+     *
+     * @return array<string, string>|null
+     */
+    private function normalizePublishAttributes(mixed $raw): ?array
+    {
+        if (! is_array($raw)) {
+            return null;
+        }
+
+        $clean = [];
+        foreach ($raw as $key => $val) {
+            $attrId = strtoupper(trim((string) $key));
+            $attrVal = trim((string) $val);
+            if ($attrId !== '' && $attrVal !== '') {
+                $clean[$attrId] = $attrVal;
+            }
+        }
+
+        return $clean === [] ? null : $clean;
+    }
+
+    private function dispatchOutboundMercadoLibreSync(Product $product, bool $isCreate, bool $publishPaused): void
+    {
+        $productId = $product->id;
+
+        if (! empty($product->mercadolibre_id)) {
+            if ($isCreate) {
+                return;
+            }
+
+            $product->update(['mercadolibre_sync_status' => 'pending']);
+            DB::afterCommit(static fn () => SyncProductToMercadoLibreJob::dispatch(
+                $productId,
+                MercadoLibreProductPushService::MODE_FULL
+            )->delay(now()->addSeconds(15)));
+
+            return;
+        }
+
+        if (! $publishPaused && $product->mercadolibre_sync_status === 'unlinked') {
+            return;
+        }
+
+        $autoPublish = app(CompanySettingService::class)->getMercadoLibrePublishConfig()['auto_publish_new_products'];
+        $shouldPublish = $publishPaused || ($autoPublish && $product->status === 'published');
+
+        if (! $shouldPublish) {
+            return;
+        }
+
+        $pauseAfterCreate = $publishPaused || $product->status !== 'published';
+        $product->update([
+            'mercadolibre_sync_status' => 'pending',
+            'mercadolibre_sync_error' => null,
+        ]);
+
+        DB::afterCommit(static fn () => SyncProductToMercadoLibreJob::dispatch(
+            $productId,
+            MercadoLibreProductPushService::MODE_PUBLISH,
+            $pauseAfterCreate
+        )->delay(now()->addSeconds(5)));
     }
 }

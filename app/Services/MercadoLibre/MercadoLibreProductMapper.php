@@ -339,13 +339,13 @@ class MercadoLibreProductMapper
         }
 
         $weightGrams = is_numeric($weightPart) ? (float) $weightPart : 0.0;
-        $weightKg = $weightGrams > 0 ? round($weightGrams / 1000, 2) : $defaults['weight_kg'];
+        $weightKg = $weightGrams > 0 ? round($weightGrams / 1000, 3) : $defaults['weight_kg'];
 
         return [
             'height_cm' => max(1.0, $height),
             'width_cm' => max(1.0, $width),
             'length_cm' => max(1.0, $length),
-            'weight_kg' => max(0.1, $weightKg),
+            'weight_kg' => max(0.01, $weightKg),
         ];
     }
 
@@ -408,7 +408,7 @@ class MercadoLibreProductMapper
             'height_cm' => max(1.0, $height),
             'width_cm' => max(1.0, $width),
             'length_cm' => max(1.0, $length),
-            'weight_kg' => max(0.1, $weightKg),
+            'weight_kg' => max(0.01, $weightKg),
         ];
     }
 
@@ -469,8 +469,8 @@ class MercadoLibreProductMapper
         $unit = strtolower($matches[2] ?? 'g');
 
         return match ($unit) {
-            'kg' => round($value, 2),
-            default => round($value / 1000, 2),
+            'kg' => round($value, 3),
+            default => round($value / 1000, 3),
         };
     }
 

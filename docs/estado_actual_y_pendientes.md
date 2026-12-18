@@ -1,6 +1,6 @@
 # Estado Actual del Proyecto y Pendientes — JC Autopartes
 
-**Última actualización:** 17 de diciembre de 2026 (cierre Bloque E + Etapa 1 Web → ML)  
+**Última actualización:** 17 de diciembre de 2026 (cierre Bloque E completo — Web → ML Etapas 1, 2 y 3; Bloque G mapeado)  
 **Rama activa:** `feat/meli-sync-real`  
 **Bitácora de acuerdos:** ver [registro_decisiones.md](registro_decisiones.md) para el detalle cronológico con fecha y motivo de cada decisión.
 
@@ -66,20 +66,31 @@
 1. **Cotización universal (sin excepciones, incluye motores):** se elimina la excepción previa de ocultar motores/cofres/defensas bajo *«Cotizar por WhatsApp»*; **todos** los artículos cotizan por medidas y peso desde origen **C.P. `47600`** (convenio corporativo Paquetexpress en trámite de accesos Sandbox/Producción). Validar soporte **LTL / tarima (>70 kg)** en la API contratada y definir si se automatiza emisión de guías PDF.
 2. **Auditoría de medidas/pesos en `/admin` *(Completado)*:** implementado en `/admin/articulos/auditoria-medidas` (`ProductDimensionsAuditService`, `DimensionsAudit.vue`, CSV UTF-8 y `dimensions_locked` en `MercadoLibreCatalogSyncService`). **Pendiente operativo del cliente:** revisar y corregir pesos reales sobre los artículos detectados (`19` sin `SELLER_PACKAGE_*` y motores/cajas con pesos bajos en `not_specified`) antes de conectar Paquetexpress en vivo.
 
-### Bloque E — Sincronización Bidireccional Continua ML ↔ e-Commerce, Analítica Multicanal y Web como Maestro Etapa 1 *(Completado — En pruebas de cliente)*
+### Bloque E — Sincronización Bidireccional Continua ML ↔ e-Commerce, Analítica Multicanal y Web como Maestro Completo (Etapas 1, 2 y 3) *(Completado — QA Aprobado)*
 - **Workers y Cron en vivo (`Dockerfile` + `routes/console.php`):** `supervisord` ejecuta `laravel-queue` (`queue:work --sleep=3 --tries=3 --max-time=3600`) y `laravel-schedule` (`schedule:work`) de forma permanente. `routes/console.php` mantiene latido cada minuto, `SyncMercadoLibreIncrementalJob` **1 vez al día a las `02:00 AM` (`America/Mexico_City`)** antes del respaldo diario de las `03:00 AM` (`autoContinue: true`, `active` + `paused`) y `SyncMercadoLibreOrdersJob` cada 1 hora.
 - **Carga masiva y control anti-colisión:** catálogo inicial actualizado al 100% (`10,115` publicaciones ML: `157` nuevas y `9,958` actualizadas, `0` errores). Se retiró el botón masivo de `/admin/articulos` (reemplazado por badge **«ML Automático»**) y se movió como respaldo bloqueado a `/admin/ajustes` con candado compartido (`FULL_SYNC_ACTIVE_CACHE_KEY` → `409 AUTO_SYNC_IN_PROGRESS`).
 - **Webhooks oficiales de Mercado Libre (`POST /api/webhooks/mercadolibre`):**
   - URL registrada en pruebas/staging: `https://jc-autopartes.frexal.net/api/webhooks/mercadolibre` *(al pasar a producción cambiar a `https://jc-autopartes-tepa.com/api/webhooks/mercadolibre`)*.
-  - Tópicos activos: `items` y `orders_v2` (`ProcessMercadoLibreWebhookJob`), con manejo tolerante de `HTTP 404` (`MercadoLibreNotFoundException`) y `HTTP 429` (`MercadoLibreRateLimitException`).
-- **Empuje Web → ML (Maestro Web Etapa 1):**
-  - Por ventas/pedidos (`SyncProductStockToMercadoLibreJob`): stock y pausa/reactivación tras pago aprobado, apartado contra entrega, cancelación o reembolso con reingreso.
-  - Por edición administrativa (`MercadoLibreProductPushService` + `SyncProductToMercadoLibreJob`): desde `/admin/articulos/{id}/editar` y `/admin/articulos/auditoria-medidas` envía pesos/medidas (`SELLER_PACKAGE_*`), precio ML, stock, estado, `PART_NUMBER`/`SELLER_SKU`/`OEM_NUMBER`, descripción y título (con reintento sin título si ML bloquea por ventas), consolidado a `15s`, tope `25/min`, omisión de `PUT` sin cambios y *cooldown* en botones manuales (`20s` por pieza / `30s` reportes).
-  - Comisión editable en `/admin/ajustes` (`ml_commission_percentage`, `10%` por defecto) + calculadora bidireccional en ficha de artículo.
-  - *Pendiente para Etapas 2 y 3 Web → ML:* subida de fotos nuevas Web → ML y creación de publicaciones nuevas desde cero hacia ML (`POST /items`).
+  - Tópicos activos: `items` y `orders_v2` (`ProcessMercadoLibreWebhookJob`), con manejo tolerante de `HTTP 404` (`MercadoLibreNotFoundException`), omisión de creación de registros locales cuando ML reporta `closed` / `deleted` sin existir localmente, y reintento ante `HTTP 429` (`MercadoLibreRateLimitException`).
+- **Empuje Web → ML (Maestro Web Etapas 1, 2 y 3):**
+  - **Etapa 1 (edición y existencias):** `SyncProductStockToMercadoLibreJob` + `MercadoLibreProductPushService` (`MODE_FULL`, `MODE_DIMENSIONS`, `MODE_STOCK`), consolidado `15s`, tope `25/min`, comisión editable (`ml_commission_percentage`), omisión de `PUT` sin cambios y fallback automático si ML rechaza `title`, `pictures` o `available_quantity: 0` al pausar (`status: 'paused'`).
+  - **Etapa 2 (fotografías Web → ML):** subida de fotos locales vía `POST /pictures/items/upload`, persistencia de `mercadolibre_picture_id` en `product_photos` para evitar re-subidas, miniaturas + botones `↑`/`↓` en `Form.vue` y envío de `pictures` en `PUT /items/{id}` solo ante cambios/reordenamientos.
+  - **Etapa 3 (publicación desde cero `POST /items`):** predictor de categorías ML (`GET /sites/MLM/domain_discovery/search` + árbol local), atributos obligatorios dinámicos (`GET /categories/{id}/attributes`, incluyendo `PART_NUMBER`), soporte automático para cuentas **User Products** (`user_product_seller` → `family_name` en lugar de `title`), pausa inmediata en 2 pasos (`POST /items` + `PUT status: 'paused'`) para borradores marcados, `sale_terms` de garantía + `shipping.mode = 'me2'`, toggles globales en `/admin/ajustes` (`ml_auto_publish_new_products` activo y `ml_default_listing_type = gold_special` por defecto) y reporte detallado de errores `cause` en `/admin/articulos` y `Form.vue`.
+  - **Reglas de integridad Web como Maestro:** bloqueo de eliminación en `/admin/articulos` y `ProductController::destroy()` mientras exista `mercadolibre_id`, flujo explícito de **«Desvincular de ML»** (`mercadolibre_sync_status = 'unlinked'` sin auto-republicar al guardar), e inmutabilidad de `mercadolibre_id`/`mercadolibre_permalink` en `Form.vue` y `AdminProductService::updateProduct()` una vez vinculado.
 - **Analítica multicanal y 10 categorías (`/admin/reportes` + tarjeta en `/admin`):** tablas `mercadolibre_orders` / `mercadolibre_order_items`, `ChannelAnalyticsService` y vista comparativa entre **Mercado Libre** (ventas brutas, `sale_fee` reales y neto) y **Tienda Web**, desglosada en las **10 categorías oficiales** con filtro por periodo y botón **Actualizar Ventas de ML**.
 
 ### Bloque F — Clientes y WhatsApp Cloud API CRM (Fase F — Confirmado Activo)
 - `/admin/clientes` sigue como vista *«Próximamente»* (`PlaceholderModuleController`).
 - `WhatsAppChannel` es solo interfaz; este módulo **no se pospone** y queda activo en el roadmap para implementar Meta Cloud API oficial, bandeja/mini CRM de conversaciones, reparto configurable y roles/áreas.
 - **Pendiente inmediato del cliente:** confirmar el número único definitivo para el CRM (tentativamente WhatsApp Línea 1) e iniciar la verificación de Meta Business + aprobación de plantillas.
+
+### Bloque G — Ajustes Visuales en Portada y Video YouTube Institucional *(Alineado con cliente — Pendiente de programar)*
+1. **Video de YouTube en portada (`home.blade.php`) + liga editable en `/admin/ajustes`:**
+   - Agregar un campo simple (1 sola liga opcional de YouTube, p. ej. `company_youtube_url`) en Datos de la Empresa (`/admin/ajustes`, `CompanySettingService` / `SettingController`), sin programación por fechas.
+   - En la portada (`home.blade.php`, sección `#nosotros`), si hay una liga configurada, renderizar el reproductor embebido **justo entre el distintivo `IDENTIDAD Y RESPALDO` y el título `Nuestra Filosofía Empresarial`**. Si el campo está vacío, no se muestra bloque de video.
+2. **Misión y Visión sin iconos, títulos centrados y texto justificado (`home.blade.php`):**
+   - Eliminar los iconos (`🎯` y `🚀`) de las tarjetas de **Nuestra Misión** y **Nuestra Visión**.
+   - Centrar los títulos (`Nuestra Misión` y `Nuestra Visión` con `text-center`) y aplicar alineación justificada (`text-justify`) a los párrafos descriptivos de ambas tarjetas.
+3. **Valores Institucionales sin numeración (`home.blade.php`):**
+   - Eliminar en la vista pública el `<span>` que renderiza `$val['num']` (`01`–`05` / `•` de respaldo) encima de cada valor, dejando únicamente el título y la descripción.
+   - El campo `company_values` (JSON con llaves `num`, `title`, `desc` editable desde `/admin/ajustes` → *Filosofía 2026*) se mantiene compatible sin requerir migración de datos.

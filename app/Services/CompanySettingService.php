@@ -11,6 +11,14 @@ class CompanySettingService
 
     public const KEY_MP_MSI_MAX_INSTALLMENTS = 'mp_msi_max_installments';
 
+    public const KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS = 'ml_auto_publish_new_products';
+
+    public const KEY_ML_DEFAULT_LISTING_TYPE = 'ml_default_listing_type';
+
+    public const ML_LISTING_TYPE_CLASSIC = 'gold_special';
+
+    public const ML_LISTING_TYPE_PREMIUM = 'gold_pro';
+
     private const CACHE_KEY = 'jc_site_settings_all';
     private const CACHE_TTL = 3600; // 1 hora en segundos
 
@@ -114,6 +122,33 @@ class CompanySettingService
             'enabled' => $enabled,
             'max_installments' => $enabled ? $selectedMonths : 1,
             'selected_plan_months' => $selectedMonths,
+        ];
+    }
+
+    /**
+     * Obtiene la configuración global para publicar artículos nuevos Web -> Mercado Libre.
+     *
+     * @return array{auto_publish_new_products: bool, default_listing_type: string}
+     */
+    public function getMercadoLibrePublishConfig(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $autoPublishRaw = $all[self::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS] ?? '1';
+        $autoPublish = filter_var($autoPublishRaw, FILTER_VALIDATE_BOOL);
+
+        $rawListingType = trim((string) ($all[self::KEY_ML_DEFAULT_LISTING_TYPE] ?? self::ML_LISTING_TYPE_CLASSIC));
+        $listingType = in_array($rawListingType, [self::ML_LISTING_TYPE_CLASSIC, self::ML_LISTING_TYPE_PREMIUM], true)
+            ? $rawListingType
+            : self::ML_LISTING_TYPE_CLASSIC;
+
+        return [
+            'auto_publish_new_products' => $autoPublish,
+            'default_listing_type' => $listingType,
         ];
     }
 

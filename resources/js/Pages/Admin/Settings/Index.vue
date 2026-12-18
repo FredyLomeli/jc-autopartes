@@ -895,6 +895,44 @@ const previewMlPrice = () => {
                         </span>
                     </div>
                 </div>
+
+                <!-- Reglas de publicación automática Web -> Mercado Libre -->
+                <div class="pt-4 border-t border-gray-200 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                    <div class="md:col-span-7">
+                        <label class="flex items-start gap-3 cursor-pointer p-3 rounded-base border border-gray-200 bg-gray-50/70 hover:bg-gray-50 transition">
+                            <input
+                                v-model="form.settings.ml_auto_publish_new_products"
+                                type="checkbox"
+                                true-value="1"
+                                false-value="0"
+                                class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary"
+                            />
+                            <span class="text-xs text-gray-700">
+                                <strong class="block text-dark uppercase tracking-wide">
+                                    Publicar automáticamente artículos nuevos en Mercado Libre
+                                </strong>
+                                Si está activo, al crear o publicar un artículo nuevo en la web se intentará replicar en ML. Si ocurre algún error (falta cuenta, fotos o categoría), el artículo se guarda localmente mostrando el motivo del fallo.
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="md:col-span-5">
+                        <label for="ml-default-listing-type" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Tipo de publicación predeterminada
+                        </label>
+                        <select
+                            id="ml-default-listing-type"
+                            v-model="form.settings.ml_default_listing_type"
+                            class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                        >
+                            <option value="gold_special">Clásica (gold_special) — Menor comisión, sin MSI</option>
+                            <option value="gold_pro">Premium (gold_pro) — Máxima exposición, con MSI</option>
+                        </select>
+                        <p class="text-[11px] text-gray-500 mt-1">
+                            Se preselecciona al dar de alta piezas nuevas (ajustable por artículo).
+                        </p>
+                    </div>
+                </div>
             </div>
 
             <!-- INTEGRACIÓN API MERCADO LIBRE (OAUTH 2.0) -->

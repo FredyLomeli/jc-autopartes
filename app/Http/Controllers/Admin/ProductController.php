@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveProductRequest;
 use App\Models\Product;
 use App\Services\AdminProductService;
+use App\Services\CompanySettingService;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use App\Services\MercadoLibre\MercadoLibrePublishMetadataService;
 use App\Services\MercadoLibre\MercadoLibreProductPushService;
 use App\Services\PriceService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -74,6 +77,7 @@ class ProductController extends Controller
                 'ml_web_discount_percentage' => $this->priceService->getMercadoLibreWebDiscountPercentage(),
             ],
             'mercadolibreConnected' => $this->meliOAuthService->isConnected(),
+            'mlPublishConfig' => app(CompanySettingService::class)->getMercadoLibrePublishConfig(),
         ]);
     }
 
@@ -105,18 +109,53 @@ class ProductController extends Controller
                 'ml_web_discount_percentage' => $this->priceService->getMercadoLibreWebDiscountPercentage(),
             ],
             'mercadolibreConnected' => $this->meliOAuthService->isConnected(),
+            'mlPublishConfig' => app(CompanySettingService::class)->getMercadoLibrePublishConfig(),
             'mlPushCooldownRemaining' => $cooldownRemaining,
         ]);
     }
 
+    public function suggestMercadoLibreCategories(Request $request, MercadoLibrePublishMetadataService $metadataService): JsonResponse
+    {
+        $query = trim((string) $request->query('q', ''));
+        $suggestions = $metadataService->suggestCategories($query, 8);
+
+        return response()->json([
+            'ok' => true,
+            'categories' => $suggestions,
+        ]);
+    }
+
+    public function mercadoLibreCategoryAttributes(string $categoryId, MercadoLibrePublishMetadataService $metadataService): JsonResponse
+    {
+        try {
+            $attributes = $metadataService->getRequiredAttributes($categoryId);
+
+            return response()->json([
+                'ok' => true,
+                'category_id' => strtoupper(trim($categoryId)),
+                'attributes' => $attributes,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+                'attributes' => [],
+            ], 422);
+        }
+    }
+
     public function pushToMercadoLibre(Product $product, MercadoLibreProductPushService $pushService): RedirectResponse
     {
-        if (empty($product->mercadolibre_id)) {
-            return back()->with('error', 'Este artículo aún no tiene un ID de Mercado Libre vinculado.');
-        }
-
         if (! $this->meliOAuthService->isConnected()) {
-            return back()->with('error', 'Conecta primero tu cuenta de Mercado Libre en Ajustes para enviar actualizaciones.');
+            $msg = 'Conecta primero tu cuenta de Mercado Libre en Ajustes para enviar o publicar artículos.';
+            if (empty($product->mercadolibre_id)) {
+                $product->update([
+                    'mercadolibre_sync_status' => 'error',
+                    'mercadolibre_sync_error' => $msg,
+                ]);
+            }
+
+            return back()->with('error', $msg);
         }
 
         $cooldownKey = "ml-manual-push:{$product->id}";
@@ -132,7 +171,12 @@ class ProductController extends Controller
         RateLimiter::hit($cooldownKey, 20);
 
         try {
-            $result = $pushService->pushProduct($product, MercadoLibreProductPushService::MODE_FULL);
+            if (empty($product->mercadolibre_id)) {
+                $result = $pushService->publishNewProduct($product, $product->status !== 'published');
+            } else {
+                $result = $pushService->pushProduct($product, MercadoLibreProductPushService::MODE_FULL);
+            }
+
             $flashType = ($result['status'] ?? '') === 'error' ? 'error' : 'success';
 
             return back()->with($flashType, $result['message']);
@@ -154,8 +198,30 @@ class ProductController extends Controller
             ->with('success', "Artículo «{$updated->title}» (SKU: {$updated->sku}) actualizado correctamente.");
     }
 
+    public function unlinkMercadoLibre(Product $product): RedirectResponse
+    {
+        if (empty($product->mercadolibre_id)) {
+            return back()->with('error', 'Este artículo no tiene una publicación de Mercado Libre vinculada.');
+        }
+
+        $oldMlId = $product->mercadolibre_id;
+        $this->adminProductService->unlinkMercadoLibre($product);
+
+        return back()->with(
+            'success',
+            "Artículo «{$product->sku}» desvinculado de {$oldMlId}. Ya es independiente en la tienda web."
+        );
+    }
+
     public function destroy(Product $product): RedirectResponse
     {
+        if (! empty($product->mercadolibre_id)) {
+            return back()->with(
+                'error',
+                "No se puede eliminar «{$product->sku}» porque está vinculado a Mercado Libre ({$product->mercadolibre_id}). Cámbialo a Borrador para pausarlo en ambos canales, o desvincúlalo primero si ya fue finalizado en ML."
+            );
+        }
+
         $title = $product->title;
         $sku = $product->sku;
 

@@ -61,6 +61,40 @@ interface MarketplaceClient
     public function updateListingDescription(string $externalId, string $plainText): bool;
 
     /**
+     * Crea una nueva publicación en el marketplace (POST /items).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function createListing(array $payload): array;
+
+    /**
+     * Crea la descripción en texto plano de una publicación recién creada.
+     */
+    public function createListingDescription(string $externalId, string $plainText): bool;
+
+    /**
+     * Sube una imagen local al repositorio de imágenes del marketplace.
+     *
+     * @return array{id: string, url: ?string}
+     */
+    public function uploadPicture(string $localFilePath): array;
+
+    /**
+     * Predice categorías hoja sugeridas a partir del título del producto.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function predictCategories(string $title, int $limit = 6): array;
+
+    /**
+     * Consulta los atributos definidos por el marketplace para una categoría hoja.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function fetchCategoryAttributes(string $categoryId): array;
+
+    /**
      * Obtiene el detalle de una orden remota por su identificador.
      *
      * @return array<string, mixed>
@@ -74,4 +108,11 @@ interface MarketplaceClient
      * @return array<string, mixed>
      */
     public function searchSellerOrders(string $sellerId, array $params = []): array;
+
+    /**
+     * Consulta el perfil del vendedor autenticado (/users/me o /users/{id}).
+     *
+     * @return array<string, mixed>
+     */
+    public function getUserProfile(string $userId = 'me'): array;
 }

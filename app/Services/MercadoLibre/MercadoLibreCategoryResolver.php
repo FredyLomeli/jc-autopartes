@@ -33,6 +33,108 @@ class MercadoLibreCategoryResolver
         ];
     }
 
+    /**
+     * Devuelve la ruta completa en español de una categoría ML del árbol local si existe.
+     */
+    public function findCategoryPath(string $categoryId): ?string
+    {
+        $tree = $this->loadTree();
+        $cleanId = strtoupper(trim($categoryId));
+        $node = $tree[$cleanId] ?? null;
+
+        if (! is_array($node)) {
+            return null;
+        }
+
+        $path = array_filter((array) ($node['path_from_root'] ?? []));
+        if (! empty($path)) {
+            return implode(' > ', $path);
+        }
+
+        return ! empty($node['name']) ? (string) $node['name'] : null;
+    }
+
+    /**
+     * Busca categorías hoja dentro del árbol local (465 categorías reales de autopartes).
+     *
+     * @return array<int, array{category_id: string, category_name: string, path: string, source: string}>
+     */
+    public function searchLocalCategories(string $query, int $limit = 15): array
+    {
+        $tree = $this->loadTree();
+        if (empty($tree)) {
+            return [];
+        }
+
+        $needle = mb_strtolower(trim($query));
+        $tokens = $needle !== ''
+            ? array_values(array_filter(preg_split('/\s+/', $needle) ?: [], fn (string $t) => mb_strlen($t) >= 2))
+            : [];
+
+        $scored = [];
+
+        foreach ($tree as $id => $node) {
+            if (! is_array($node)) {
+                continue;
+            }
+
+            $catId = (string) ($node['id'] ?? $id);
+            $name = trim((string) ($node['name'] ?? $catId));
+            $pathArr = array_filter((array) ($node['path_from_root'] ?? []));
+            $path = ! empty($pathArr) ? implode(' > ', $pathArr) : $name;
+
+            if ($needle === '') {
+                $scored[] = [
+                    'score' => 1,
+                    'category_id' => $catId,
+                    'category_name' => $name,
+                    'path' => $path,
+                    'source' => 'local',
+                ];
+                continue;
+            }
+
+            $haystack = mb_strtolower($catId . ' ' . $name . ' ' . $path);
+            $score = 0;
+
+            if (mb_strtolower($catId) === $needle || mb_strtolower($name) === $needle) {
+                $score += 100;
+            } elseif (str_contains(mb_strtolower($name), $needle)) {
+                $score += 40;
+            }
+
+            foreach ($tokens as $token) {
+                if (str_contains(mb_strtolower($name), $token)) {
+                    $score += 15;
+                } elseif (str_contains($haystack, $token)) {
+                    $score += 6;
+                }
+            }
+
+            if ($score > 0) {
+                $scored[] = [
+                    'score' => $score,
+                    'category_id' => $catId,
+                    'category_name' => $name,
+                    'path' => $path,
+                    'source' => 'local',
+                ];
+            }
+        }
+
+        usort($scored, static fn (array $a, array $b) => $b['score'] <=> $a['score']);
+
+        return array_map(
+            static fn (array $item): array => [
+                'category_id' => $item['category_id'],
+                'category_name' => $item['category_name'],
+                'path' => $item['path'],
+                'source' => $item['source'],
+            ],
+            array_slice($scored, 0, max(1, $limit))
+        );
+    }
+
     private function resolveGeneralCategory(
         ?string $categoryId,
         ?string $domainId,

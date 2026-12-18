@@ -448,4 +448,33 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
 
         $this->assertDatabaseMissing('products', ['mercadolibre_id' => 'MLM9999999999']);
     }
+
+    public function test_webhook_ignores_closed_or_deleted_listing_when_not_present_locally(): void
+    {
+        $this->createConnectedMeliToken();
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM6794981586*' => Http::response([
+                'id' => 'MLM6794981586',
+                'title' => 'Faro Prueba Cerrado',
+                'category_id' => 'MLM158318',
+                'price' => 5000,
+                'available_quantity' => 1,
+                'status' => 'closed',
+                'sub_status' => ['deleted', 'paused_by_seller'],
+                'attributes' => [],
+                'pictures' => [],
+            ], 200),
+        ]);
+
+        $job = new ProcessMercadoLibreWebhookJob('items', '/items/MLM6794981586', '99887766');
+        $job->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $this->assertDatabaseMissing('products', ['mercadolibre_id' => 'MLM6794981586']);
+    }
 }

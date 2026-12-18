@@ -233,27 +233,23 @@ class MercadoLibreCatalogSyncService
         try {
             $payload = $this->client->fetchListing($cleanId);
         } catch (MercadoLibreNotFoundException) {
-            $existing = Product::query()->where('mercadolibre_id', $cleanId)->first();
-            if ($existing) {
-                $existing->update([
-                    'status' => 'draft',
-                    'mercadolibre_sync_status' => 'error',
-                    'mercadolibre_sync_error' => 'Publicación no encontrada (eliminada) en Mercado Libre.',
-                ]);
-                $this->stockService->setStock($existing, 0);
-                app(CatalogService::class)->clearFilterOptionsCache();
-            }
+            return $this->handleUnavailableRemoteListing(
+                $cleanId,
+                'Publicación no encontrada (eliminada) en Mercado Libre.',
+                '[MercadoLibreSync] Publicación no encontrada en ML (HTTP 404); notificación descartada limpiamente.'
+            );
+        }
 
-            Log::info('[MercadoLibreSync] Publicación no encontrada en ML (HTTP 404); notificación descartada limpiamente.', [
-                'mercadolibre_id' => $cleanId,
-                'local_product_id' => $existing?->id,
-            ]);
+        $remoteStatus = strtolower((string) ($payload['status'] ?? 'active'));
+        $subStatus = array_map('strtolower', (array) ($payload['sub_status'] ?? []));
+        $isClosedOrDeleted = $remoteStatus === 'closed' || in_array('deleted', $subStatus, true);
 
-            return [
-                'product' => $existing?->fresh(),
-                'is_new' => false,
-                'deleted_remote' => true,
-            ];
+        if ($isClosedOrDeleted) {
+            return $this->handleUnavailableRemoteListing(
+                $cleanId,
+                'Publicación finalizada o eliminada en Mercado Libre.',
+                '[MercadoLibreSync] Publicación cerrada/eliminada en ML; no se crea registro nuevo.'
+            );
         }
 
         $mapped = $this->mapper->map($payload);
@@ -262,6 +258,34 @@ class MercadoLibreCatalogSyncService
         app(CatalogService::class)->clearFilterOptionsCache();
 
         return $result;
+    }
+
+    /**
+     * @return array{product: ?Product, is_new: bool, deleted_remote: bool}
+     */
+    private function handleUnavailableRemoteListing(string $cleanId, string $errorMessage, string $logMessage): array
+    {
+        $existing = Product::query()->where('mercadolibre_id', $cleanId)->first();
+        if ($existing) {
+            $existing->update([
+                'status' => 'draft',
+                'mercadolibre_sync_status' => 'error',
+                'mercadolibre_sync_error' => $errorMessage,
+            ]);
+            $this->stockService->setStock($existing, 0);
+            app(CatalogService::class)->clearFilterOptionsCache();
+        }
+
+        Log::info($logMessage, [
+            'mercadolibre_id' => $cleanId,
+            'local_product_id' => $existing?->id,
+        ]);
+
+        return [
+            'product' => $existing?->fresh(),
+            'is_new' => false,
+            'deleted_remote' => true,
+        ];
     }
 
     /**

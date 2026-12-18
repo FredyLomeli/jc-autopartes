@@ -14,6 +14,7 @@ class ProductPhoto extends Model
     protected $fillable = [
         'product_id',
         'path',
+        'mercadolibre_picture_id',
         'alt_text',
         'sort_order',
     ];

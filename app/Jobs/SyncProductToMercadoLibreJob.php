@@ -32,6 +32,7 @@ class SyncProductToMercadoLibreJob implements ShouldQueue, ShouldBeUniqueUntilPr
     public function __construct(
         public int $productId,
         public string $mode = MercadoLibreProductPushService::MODE_FULL,
+        public bool $pauseAfterCreate = false,
     ) {}
 
     public function uniqueId(): string
@@ -63,11 +64,21 @@ class SyncProductToMercadoLibreJob implements ShouldQueue, ShouldBeUniqueUntilPr
     public function handle(MercadoLibreProductPushService $pushService): void
     {
         $product = Product::query()->find($this->productId);
-        if (! $product || empty($product->mercadolibre_id)) {
+        if (! $product) {
             return;
         }
 
         try {
+            if ($this->mode === MercadoLibreProductPushService::MODE_PUBLISH && empty($product->mercadolibre_id)) {
+                $pushService->publishNewProduct($product, $this->pauseAfterCreate);
+
+                return;
+            }
+
+            if (empty($product->mercadolibre_id)) {
+                return;
+            }
+
             $pushService->pushProduct($product, $this->mode);
         } catch (MercadoLibreRateLimitException $e) {
             Log::warning('[SyncProductToML] HTTP 429 detectado; reencolando sin contar fallo.', [

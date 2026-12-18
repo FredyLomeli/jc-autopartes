@@ -51,7 +51,7 @@ class MercadoLibreRealMapperTest extends TestCase
         $this->assertSame(40.0, $attrs['height_cm']);
         $this->assertSame(30.0, $attrs['width_cm']);
         $this->assertSame(7.0, $attrs['length_cm']);
-        $this->assertSame(2.03, $attrs['weight_kg']);
+        $this->assertSame(2.025, $attrs['weight_kg']);
     }
 
     public function test_mapper_cleans_contaminated_brand_model_and_extracts_side_position(): void

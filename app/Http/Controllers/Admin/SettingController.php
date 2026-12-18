@@ -61,6 +61,10 @@ class SettingController extends Controller
         $settings[CompanySettingService::KEY_MP_MSI_ENABLED] = $msiConfig['enabled'] ? '1' : '0';
         $settings[CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS] = (string) $msiConfig['selected_plan_months'];
 
+        $mlPublishConfig = $this->settingService->getMercadoLibrePublishConfig();
+        $settings[CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS] = $mlPublishConfig['auto_publish_new_products'] ? '1' : '0';
+        $settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE] = $mlPublishConfig['default_listing_type'];
+
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
 
@@ -113,6 +117,8 @@ class SettingController extends Controller
             'settings.' . self::ML_COMMISSION_KEY => ['nullable', 'numeric', 'min:0', 'max:90'],
             'settings.' . CompanySettingService::KEY_MP_MSI_ENABLED => ['nullable'],
             'settings.' . CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS => ['nullable', 'in:3,6'],
+            'settings.' . CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS => ['nullable'],
+            'settings.' . CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE => ['nullable', 'in:gold_special,gold_pro'],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -157,6 +163,29 @@ class SettingController extends Controller
                 'label' => 'Plazo máximo de MSI en Mercado Pago (3 o 6 meses)',
             ]);
             unset($settings[CompanySettingService::KEY_MP_MSI_MAX_INSTALLMENTS]);
+        }
+
+        if (array_key_exists(CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS, $settings)) {
+            $autoPublish = filter_var($settings[CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS], FILTER_VALIDATE_BOOL);
+            $this->settingService->set(CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS, $autoPublish ? '1' : '0', [
+                'group' => 'social',
+                'type' => 'boolean',
+                'label' => 'Publicar automáticamente artículos nuevos en Mercado Libre',
+            ]);
+            unset($settings[CompanySettingService::KEY_ML_AUTO_PUBLISH_NEW_PRODUCTS]);
+        }
+
+        if (array_key_exists(CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE, $settings)) {
+            $rawListingType = trim((string) ($settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE] ?? CompanySettingService::ML_LISTING_TYPE_CLASSIC));
+            $listingType = in_array($rawListingType, [CompanySettingService::ML_LISTING_TYPE_CLASSIC, CompanySettingService::ML_LISTING_TYPE_PREMIUM], true)
+                ? $rawListingType
+                : CompanySettingService::ML_LISTING_TYPE_CLASSIC;
+            $this->settingService->set(CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE, $listingType, [
+                'group' => 'social',
+                'type' => 'string',
+                'label' => 'Tipo de publicación predeterminada en Mercado Libre',
+            ]);
+            unset($settings[CompanySettingService::KEY_ML_DEFAULT_LISTING_TYPE]);
         }
 
         $this->settingService->updateMany($settings);

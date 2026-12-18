@@ -260,6 +260,26 @@ const confirmDelete = async (item) => {
                                                 >
                                                     ML: {{ item.mercadolibre_id }}
                                                 </span>
+                                                <span
+                                                    v-if="item.mercadolibre_sync_status === 'error'"
+                                                    :title="item.mercadolibre_sync_error || 'Error al sincronizar con Mercado Libre'"
+                                                    class="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded max-w-[260px] truncate"
+                                                >
+                                                    No sincronizado ML{{ item.mercadolibre_sync_error ? `: ${item.mercadolibre_sync_error}` : '' }}
+                                                </span>
+                                                <span
+                                                    v-else-if="item.mercadolibre_sync_status === 'pending'"
+                                                    class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded"
+                                                >
+                                                    En cola ML
+                                                </span>
+                                                <span
+                                                    v-else-if="item.mercadolibre_sync_status === 'partial'"
+                                                    :title="item.mercadolibre_sync_error || 'Actualización parcial en Mercado Libre'"
+                                                    class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded"
+                                                >
+                                                    ML parcial
+                                                </span>
                                             </div>
                                         </div>
                                     </div>
@@ -329,12 +349,20 @@ const confirmDelete = async (item) => {
                                             Editar
                                         </Link>
                                         <button
+                                            v-if="!item.mercadolibre_id"
                                             type="button"
                                             @click="confirmDelete(item)"
                                             class="px-2.5 py-1 rounded border border-red-200 text-xs font-bold text-red-700 hover:bg-red-50 transition-colors"
                                         >
                                             Eliminar
                                         </button>
+                                        <span
+                                            v-else
+                                            title="Vinculado a Mercado Libre: cámbialo a Borrador para pausarlo en ambos canales o desvincúlalo desde Editar"
+                                            class="px-2.5 py-1 rounded border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-400 cursor-not-allowed"
+                                        >
+                                            Eliminar
+                                        </span>
                                     </div>
                                 </td>
                             </tr>

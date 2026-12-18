@@ -3,10 +3,17 @@
 namespace App\Services\MercadoLibre;
 
 use App\Contracts\MarketplaceClient;
+use App\Exceptions\MercadoLibreNotFoundException;
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Models\Product;
+use App\Models\ProductPhoto;
+use App\Services\CompanySettingService;
 use App\Services\PriceService;
 use App\Services\StockService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -20,6 +27,8 @@ class MercadoLibreProductPushService
     public const MODE_DIMENSIONS = 'dimensions';
 
     public const MODE_FULL = 'full';
+
+    public const MODE_PUBLISH = 'publish';
 
     public function __construct(
         private readonly MarketplaceClient $client,
@@ -71,32 +80,20 @@ class MercadoLibreProductPushService
             }
 
             $warnings = [];
-            $payload = $this->buildUpdatePayload($product, $remote, $mode);
+            $payload = $this->buildUpdatePayload($product, $remote, $mode, $warnings);
 
             if (empty($payload)) {
-                $this->recordPushOutcome($product, 'synced', null);
+                $outcomeStatus = empty($warnings) ? 'synced' : 'partial';
+                $outcomeNote = empty($warnings) ? null : implode(' ', $warnings);
+                $this->recordPushOutcome($product, $outcomeStatus, $outcomeNote);
 
                 return [
-                    'status' => 'synced',
-                    'message' => 'La publicación ya se encuentra actualizada en Mercado Libre.',
+                    'status' => $outcomeStatus,
+                    'message' => $outcomeNote ?? 'La publicación ya se encuentra actualizada en Mercado Libre.',
                 ];
             }
 
-            try {
-                $this->client->updateListing($externalId, $payload);
-            } catch (Throwable $e) {
-                // Si Mercado Libre rechaza el cambio por título bloqueado (ej. artículo con ventas/ofertas),
-                // reintentar enviando el resto de campos (precio, existencias y medidas) sin el título.
-                if (array_key_exists('title', $payload)) {
-                    unset($payload['title']);
-                    $warnings[] = 'Mercado Libre bloqueó la edición del título (publicación con historial/restricción), pero se actualizaron precio, existencias y medidas.';
-                    if (! empty($payload)) {
-                        $this->client->updateListing($externalId, $payload);
-                    }
-                } else {
-                    throw $e;
-                }
-            }
+            $this->sendUpdateWithFallbacks($externalId, $payload, $warnings);
 
             if ($mode === self::MODE_FULL && ! empty(trim((string) $product->description))) {
                 try {
@@ -138,12 +135,239 @@ class MercadoLibreProductPushService
     }
 
     /**
+     * Crea una nueva publicación en Mercado Libre desde un artículo web sin `mercadolibre_id`.
+     *
+     * @return array{status: string, message: string, mercadolibre_id?: string, permalink?: ?string}
+     */
+    public function publishNewProduct(Product $product, bool $pauseAfterCreate = false): array
+    {
+        if (! empty($product->mercadolibre_id)) {
+            return $this->pushProduct($product, self::MODE_FULL);
+        }
+
+        if (! $this->oauthService->getActiveToken()) {
+            $msg = 'No hay una cuenta de Mercado Libre vinculada en Ajustes.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return [
+                'status' => 'error',
+                'message' => $msg,
+            ];
+        }
+
+        $title = mb_substr(trim((string) $product->title), 0, 60);
+        if ($title === '') {
+            $msg = 'El artículo requiere título para publicarse en Mercado Libre.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return ['status' => 'error', 'message' => $msg];
+        }
+
+        $categoryId = strtoupper(trim((string) $product->mercadolibre_category_id));
+        if ($categoryId === '') {
+            $msg = 'Selecciona la categoría hoja de Mercado Libre (ej. MLM100676) antes de publicar.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return ['status' => 'error', 'message' => $msg];
+        }
+
+        $targetPrice = $this->resolveTargetMercadoLibrePrice($product);
+        if ($targetPrice <= 0) {
+            $msg = 'El precio para Mercado Libre debe ser mayor a $0.00 MXN.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return ['status' => 'error', 'message' => $msg];
+        }
+
+        $warnings = [];
+        $resolvedPictures = $this->resolveDesiredPictures($product, [], $warnings);
+        if ($resolvedPictures === null || empty($resolvedPictures['pictures'])) {
+            $msg = ! empty($warnings)
+                ? implode(' ', $warnings)
+                : 'Agrega al menos una fotografía real (no placeholder) para publicar en Mercado Libre.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return ['status' => 'error', 'message' => $msg];
+        }
+
+        $publishConfig = app(CompanySettingService::class)->getMercadoLibrePublishConfig();
+        $listingType = trim((string) ($product->mercadolibre_listing_type ?: $publishConfig['default_listing_type']));
+        if (! in_array($listingType, [CompanySettingService::ML_LISTING_TYPE_CLASSIC, CompanySettingService::ML_LISTING_TYPE_PREMIUM], true)) {
+            $listingType = CompanySettingService::ML_LISTING_TYPE_CLASSIC;
+        }
+
+        $targetStock = $this->stockService->getAvailableStock($product);
+        $shouldPause = $pauseAfterCreate || $product->status !== 'published' || $targetStock <= 0;
+
+        $payload = [
+            'category_id' => $categoryId,
+            'price' => $targetPrice,
+            'currency_id' => 'MXN',
+            'available_quantity' => max(1, $targetStock),
+            'buying_mode' => 'buy_it_now',
+            'condition' => 'used',
+            'listing_type_id' => $listingType,
+            'sale_terms' => [
+                ['id' => 'WARRANTY_TYPE', 'value_name' => 'Garantía del vendedor'],
+                ['id' => 'WARRANTY_TIME', 'value_name' => "{$product->warrantyDays()} días"],
+            ],
+            'shipping' => [
+                'mode' => 'me2',
+                'local_pick_up' => false,
+            ],
+            'pictures' => $resolvedPictures['pictures'],
+            'attributes' => $this->buildCreateAttributes($product),
+        ];
+
+        $isUserProduct = $this->isUserProductSeller();
+        if ($isUserProduct) {
+            $payload['family_name'] = $title;
+        } else {
+            $payload['title'] = $title;
+        }
+
+        try {
+            $created = $this->createListingWithUserProductFallback($payload, $title);
+        } catch (MercadoLibreRateLimitException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            $this->recordPushOutcome($product, 'error', $e->getMessage());
+
+            Log::error('[PublishWebToML] Error al crear publicación en Mercado Libre.', [
+                'product_id' => $product->id,
+                'category_id' => $categoryId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ];
+        }
+
+        $newMlId = trim((string) ($created['id'] ?? ''));
+        if ($newMlId === '') {
+            $msg = 'Mercado Libre no devolvió el ID de la nueva publicación.';
+            $this->recordPushOutcome($product, 'error', $msg);
+
+            return ['status' => 'error', 'message' => $msg];
+        }
+
+        $permalink = ! empty($created['permalink']) ? trim((string) $created['permalink']) : null;
+
+        $product->update([
+            'mercadolibre_id' => $newMlId,
+            'mercadolibre_permalink' => $permalink,
+            'mercadolibre_listing_type' => $listingType,
+        ]);
+
+        if ($shouldPause) {
+            try {
+                $this->client->updateAvailableStock($newMlId, max(0, $targetStock), 'paused');
+            } catch (MercadoLibreRateLimitException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $warnings[] = 'Se creó la publicación, pero no pudo pausarse automáticamente: ' . $e->getMessage();
+            }
+        }
+
+        $plainDesc = trim(strip_tags((string) $product->description));
+        if ($plainDesc !== '') {
+            try {
+                $this->client->createListingDescription($newMlId, $plainDesc);
+            } catch (Throwable $e) {
+                $warnings[] = 'Se creó la publicación, pero no se pudo guardar la descripción: ' . $e->getMessage();
+            }
+        }
+
+        $outcomeStatus = empty($warnings) ? 'synced' : 'partial';
+        $outcomeNote = empty($warnings) ? null : implode(' ', $warnings);
+        $this->recordPushOutcome($product, $outcomeStatus, $outcomeNote);
+
+        $defaultSuccessMsg = $shouldPause
+            ? "Publicado en Mercado Libre en estado pausado ({$newMlId})."
+            : "Publicado en Mercado Libre correctamente ({$newMlId}).";
+
+        return [
+            'status' => $outcomeStatus,
+            'message' => $outcomeNote ?? $defaultSuccessMsg,
+            'mercadolibre_id' => $newMlId,
+            'permalink' => $permalink,
+        ];
+    }
+
+    /**
+     * Detecta si la cuenta ML vinculada opera bajo el modelo User Products (`user_product_seller`).
+     */
+    private function isUserProductSeller(): bool
+    {
+        $token = $this->oauthService->getActiveToken();
+        $sellerKey = trim((string) ($token?->user_id ?? 'default'));
+        $cacheKey = "ml_user_product_seller_{$sellerKey}";
+
+        if (Cache::has($cacheKey)) {
+            return (bool) Cache::get($cacheKey);
+        }
+
+        try {
+            $profile = $this->client->getUserProfile('me');
+            $tags = array_map('strval', (array) ($profile['tags'] ?? []));
+            $isUp = in_array('user_product_seller', $tags, true);
+            Cache::put($cacheKey, $isUp, now()->addMinutes(60));
+
+            return $isUp;
+        } catch (MercadoLibreRateLimitException $e) {
+            throw $e;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Envía `POST /items` y reintenta intercambiando `title` <-> `family_name` si la cuenta usa User Products.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function createListingWithUserProductFallback(array $payload, string $title): array
+    {
+        try {
+            return $this->client->createListing($payload);
+        } catch (MercadoLibreRateLimitException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            $msg = mb_strtolower($e->getMessage());
+            $token = $this->oauthService->getActiveToken();
+            $sellerKey = trim((string) ($token?->user_id ?? 'default'));
+
+            if (array_key_exists('title', $payload) && (str_contains($msg, 'family_name') || str_contains($msg, 'body.required_fields'))) {
+                unset($payload['title']);
+                $payload['family_name'] = $title;
+                Cache::put("ml_user_product_seller_{$sellerKey}", true, now()->addMinutes(60));
+
+                return $this->client->createListing($payload);
+            }
+
+            if (array_key_exists('family_name', $payload) && str_contains($msg, 'family_name') && str_contains($msg, 'invalid')) {
+                unset($payload['family_name']);
+                $payload['title'] = $title;
+                Cache::put("ml_user_product_seller_{$sellerKey}", false, now()->addMinutes(60));
+
+                return $this->client->createListing($payload);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
      * Construye la carga útil exacta según el modo solicitado y estado remoto.
      *
      * @param  array<string, mixed>  $remote
+     * @param  array<int, string>  $warnings
      * @return array<string, mixed>
      */
-    private function buildUpdatePayload(Product $product, array $remote, string $mode): array
+    private function buildUpdatePayload(Product $product, array $remote, string $mode, array &$warnings = []): array
     {
         $remoteStatus = strtolower((string) ($remote['status'] ?? 'active'));
         $remoteStock = (int) ($remote['available_quantity'] ?? 0);
@@ -208,7 +432,243 @@ class MercadoLibreProductPushService
             $payload['title'] = mb_substr($localTitle, 0, 60);
         }
 
+        $picturesPayload = $this->resolvePicturesForUpdate($product, $remote, $warnings);
+        if ($picturesPayload !== null) {
+            $payload['pictures'] = $picturesPayload;
+        }
+
         return $payload;
+    }
+
+    /**
+     * Envía PUT /items/{id} degradando con seguridad si ML bloquea título o fotografías.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<int, string>  $warnings
+     */
+    private function sendUpdateWithFallbacks(string $externalId, array $payload, array &$warnings): void
+    {
+        $remaining = $payload;
+        $fallbacks = [
+            'title' => 'Mercado Libre bloqueó la edición del título (publicación con historial/restricción), pero se actualizaron el resto de los campos.',
+            'pictures' => 'Mercado Libre rechazó la actualización de fotografías en esta publicación.',
+            'available_quantity' => 'Mercado Libre pausó la publicación (no permitió enviar existencia 0 directamente en PUT).',
+        ];
+
+        while (true) {
+            try {
+                $this->client->updateListing($externalId, $remaining);
+
+                return;
+            } catch (MercadoLibreRateLimitException|MercadoLibreNotFoundException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $stripped = false;
+
+                foreach ($fallbacks as $key => $warningMessage) {
+                    if (! array_key_exists($key, $remaining)) {
+                        continue;
+                    }
+                    if ($key === 'available_quantity' && (($remaining['available_quantity'] ?? null) !== 0 || ($remaining['status'] ?? 'paused') !== 'paused')) {
+                        continue;
+                    }
+
+                    unset($remaining[$key]);
+                    $warnings[] = $warningMessage;
+                    $stripped = true;
+                    break;
+                }
+
+                if (! $stripped) {
+                    throw $e;
+                }
+
+                if (empty($remaining)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * Prepara `pictures` si las fotos locales o su orden difieren de la publicación remota.
+     *
+     * @param  array<string, mixed>  $remote
+     * @param  array<int, string>  $warnings
+     * @return array<int, array<string, string>>|null
+     */
+    private function resolvePicturesForUpdate(Product $product, array $remote, array &$warnings): ?array
+    {
+        $remotePictures = (array) ($remote['pictures'] ?? []);
+        $remoteSignatures = [];
+        $remoteIdByUrl = [];
+
+        foreach ($remotePictures as $pic) {
+            if (! is_array($pic)) {
+                continue;
+            }
+
+            $picId = trim((string) ($pic['id'] ?? ''));
+            $urls = array_filter([
+                $pic['secure_url'] ?? null,
+                $pic['url'] ?? null,
+            ]);
+
+            if ($picId !== '') {
+                $remoteSignatures[] = "id:{$picId}";
+                foreach ($urls as $u) {
+                    $remoteIdByUrl[$this->normalizePictureUrl((string) $u)] = $picId;
+                }
+            } elseif (! empty($urls)) {
+                $firstUrl = (string) reset($urls);
+                $remoteSignatures[] = 'url:' . $this->normalizePictureUrl($firstUrl);
+            }
+        }
+
+        $resolved = $this->resolveDesiredPictures($product, $remoteIdByUrl, $warnings);
+        if ($resolved === null || $resolved['pictures'] === [] || $resolved['signatures'] === $remoteSignatures) {
+            return null;
+        }
+
+        return $resolved['pictures'];
+    }
+
+    /**
+     * Resuelve las fotografías reales del artículo, subiendo archivos locales nuevos a ML si faltan.
+     *
+     * @param  array<string, string>  $remoteIdByUrl
+     * @param  array<int, string>  $warnings
+     * @return array{pictures: array<int, array<string, string>>, signatures: array<int, string>}|null
+     */
+    private function resolveDesiredPictures(Product $product, array $remoteIdByUrl, array &$warnings): ?array
+    {
+        $product->loadMissing('photos');
+
+        if ($product->photos->isEmpty()) {
+            return null;
+        }
+
+        $desiredPictures = [];
+        $desiredSignatures = [];
+
+        foreach ($product->photos as $photo) {
+            $path = trim((string) $photo->path);
+            if ($path === '' || Str::startsWith($path, 'imagenes/placeholders/')) {
+                continue;
+            }
+
+            $storedPicId = trim((string) ($photo->mercadolibre_picture_id ?? ''));
+            if ($storedPicId !== '') {
+                $desiredPictures[] = ['id' => $storedPicId];
+                $desiredSignatures[] = "id:{$storedPicId}";
+                continue;
+            }
+
+            if (Str::startsWith($path, ['http://', 'https://'])) {
+                $normalized = $this->normalizePictureUrl($path);
+                if (isset($remoteIdByUrl[$normalized])) {
+                    $matchedId = $remoteIdByUrl[$normalized];
+                    $photo->update(['mercadolibre_picture_id' => $matchedId]);
+                    $desiredPictures[] = ['id' => $matchedId];
+                    $desiredSignatures[] = "id:{$matchedId}";
+                } else {
+                    $desiredPictures[] = ['source' => $path];
+                    $desiredSignatures[] = "url:{$normalized}";
+                }
+                continue;
+            }
+
+            $localFilePath = $this->resolveLocalPhotoPath($path);
+            if ($localFilePath === null) {
+                $warnings[] = "No se pudo sincronizar la fotografía local ({$path}): archivo no encontrado en disco.";
+
+                return null;
+            }
+
+            try {
+                $uploaded = $this->client->uploadPicture($localFilePath);
+            } catch (MercadoLibreRateLimitException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $warnings[] = 'No se pudieron subir las fotografías nuevas a Mercado Libre: ' . $e->getMessage();
+
+                return null;
+            }
+
+            $photo->update(['mercadolibre_picture_id' => $uploaded['id']]);
+            $desiredPictures[] = ['id' => $uploaded['id']];
+            $desiredSignatures[] = "id:{$uploaded['id']}";
+        }
+
+        return [
+            'pictures' => $desiredPictures,
+            'signatures' => $desiredSignatures,
+        ];
+    }
+
+    /**
+     * Construye los atributos completos para crear una publicación nueva en ML (`POST /items`).
+     *
+     * @return array<int, array{id: string, value_name: string}>
+     */
+    private function buildCreateAttributes(Product $product): array
+    {
+        $byId = [];
+
+        $addAttr = static function (string $id, ?string $value) use (&$byId): void {
+            $cleanId = strtoupper(trim($id));
+            $cleanVal = trim((string) $value);
+            if ($cleanId !== '' && $cleanVal !== '') {
+                $byId[$cleanId] = ['id' => $cleanId, 'value_name' => $cleanVal];
+            }
+        };
+
+        $addAttr('BRAND', $product->vehicle_brand);
+        $addAttr('MODEL', $product->vehicle_model);
+
+        foreach ($this->buildTechnicalAttributes($product) as $attr) {
+            $addAttr($attr['id'], $attr['value_name']);
+        }
+
+        foreach ($this->buildPackageAttributes($product) as $attr) {
+            $addAttr($attr['id'], $attr['value_name']);
+        }
+
+        foreach ((array) ($product->mercadolibre_publish_attributes ?? []) as $attrId => $attrValue) {
+            $addAttr((string) $attrId, is_scalar($attrValue) ? (string) $attrValue : '');
+        }
+
+        return array_values($byId);
+    }
+
+    private function normalizePictureUrl(string $url): string
+    {
+        $trimmed = trim($url);
+        if (Str::startsWith($trimmed, 'http://')) {
+            return 'https://' . substr($trimmed, 7);
+        }
+
+        return $trimmed;
+    }
+
+    private function resolveLocalPhotoPath(string $path): ?string
+    {
+        $candidates = [];
+
+        if (Str::startsWith($path, 'storage/')) {
+            $relative = ltrim(Str::after($path, 'storage/'), '/');
+            $candidates[] = Storage::disk('public')->path($relative);
+        }
+
+        $candidates[] = public_path(ltrim($path, '/'));
+
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate) && is_readable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**

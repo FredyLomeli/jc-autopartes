@@ -199,6 +199,129 @@ class MercadoLibreClient implements MarketplaceClient
     }
 
     /**
+     * Crea una nueva publicación en Mercado Libre (POST /items).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function createListing(array $payload): array
+    {
+        $response = $this->authenticatedRequest(25)
+            ->post("{$this->apiBaseUrl}/items", $payload);
+
+        if ($response->failed()) {
+            $this->handleApiError($response, 'Error al crear publicación en Mercado Libre');
+        }
+
+        return (array) $response->json();
+    }
+
+    /**
+     * Crea la descripción en texto plano de una publicación nueva (POST /items/{id}/description).
+     */
+    public function createListingDescription(string $externalId, string $plainText): bool
+    {
+        $response = $this->authenticatedRequest()
+            ->post("{$this->apiBaseUrl}/items/{$externalId}/description", [
+                'plain_text' => trim($plainText),
+            ]);
+
+        if ($response->failed()) {
+            $this->handleApiError($response, "Error al crear descripción de {$externalId} en Mercado Libre");
+        }
+
+        return $response->successful();
+    }
+
+    /**
+     * Sube una imagen local al repositorio de imágenes de Mercado Libre (POST /pictures/items/upload).
+     *
+     * @return array{id: string, url: ?string}
+     */
+    public function uploadPicture(string $localFilePath): array
+    {
+        if (! is_file($localFilePath) || ! is_readable($localFilePath)) {
+            throw new RuntimeException("No se encontró o no se puede leer la fotografía local: {$localFilePath}");
+        }
+
+        $contents = file_get_contents($localFilePath);
+        if ($contents === false) {
+            throw new RuntimeException("No fue posible leer los bytes de la fotografía: {$localFilePath}");
+        }
+
+        $response = $this->authenticatedRequest(30)
+            ->attach('file', $contents, basename($localFilePath))
+            ->post("{$this->apiBaseUrl}/pictures/items/upload");
+
+        if ($response->failed()) {
+            $this->handleApiError($response, 'Error al subir fotografía a Mercado Libre');
+        }
+
+        $data = (array) $response->json();
+        $id = trim((string) ($data['id'] ?? ''));
+
+        if ($id === '') {
+            throw new RuntimeException('Mercado Libre no devolvió el ID de la fotografía subida.');
+        }
+
+        $url = $data['variations'][0]['secure_url']
+            ?? $data['variations'][0]['url']
+            ?? $data['secure_url']
+            ?? $data['url']
+            ?? null;
+
+        return [
+            'id' => $id,
+            'url' => $url ? (string) $url : null,
+        ];
+    }
+
+    /**
+     * Predice categorías hoja sugeridas en Mercado Libre a partir del título.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function predictCategories(string $title, int $limit = 6): array
+    {
+        $countryId = (string) config('mercadolibre.country_id', 'MLM');
+
+        $response = $this->optionalAuthenticatedRequest()
+            ->get("{$this->apiBaseUrl}/sites/{$countryId}/domain_discovery/search", [
+                'q' => trim($title),
+                'limit' => max(1, min(10, $limit)),
+            ]);
+
+        if ($response->failed()) {
+            $this->handleApiError($response, 'Error al predecir categorías en Mercado Libre');
+        }
+
+        $data = $response->json();
+
+        return is_array($data) ? array_values($data) : [];
+    }
+
+    /**
+     * Consulta los atributos definidos para una categoría hoja en Mercado Libre.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function fetchCategoryAttributes(string $categoryId): array
+    {
+        $cleanId = strtoupper(trim($categoryId));
+
+        $response = $this->optionalAuthenticatedRequest()
+            ->get("{$this->apiBaseUrl}/categories/{$cleanId}/attributes");
+
+        if ($response->failed()) {
+            $this->handleApiError($response, "Error al consultar atributos de la categoría {$cleanId}");
+        }
+
+        $data = $response->json();
+
+        return is_array($data) ? array_values($data) : [];
+    }
+
+    /**
      * Consulta una orden específica de Mercado Libre (/orders/{id}).
      *
      * @return array<string, mixed>
@@ -259,7 +382,7 @@ class MercadoLibreClient implements MarketplaceClient
     /**
      * Cliente HTTP preparado con cabecera de autorización Bearer.
      */
-    private function authenticatedRequest()
+    private function authenticatedRequest(int $timeout = 20)
     {
         $accessToken = $this->oauthService->getValidAccessToken();
 
@@ -269,13 +392,54 @@ class MercadoLibreClient implements MarketplaceClient
 
         return Http::withToken($accessToken)
             ->acceptJson()
-            ->timeout(20);
+            ->timeout($timeout);
+    }
+
+    /**
+     * Cliente HTTP que adjunta token si hay sesión OAuth activa, o consulta endpoints públicos sin token.
+     */
+    private function optionalAuthenticatedRequest(int $timeout = 15)
+    {
+        $accessToken = $this->oauthService->getValidAccessToken();
+
+        if (! empty($accessToken)) {
+            return Http::withToken($accessToken)
+                ->acceptJson()
+                ->timeout($timeout);
+        }
+
+        return Http::acceptJson()
+            ->timeout($timeout);
     }
 
     private function handleApiError(Response $response, string $contextMessage): void
     {
         $status = $response->status();
-        $message = $response->json('message') ?? $response->body();
+        $baseMessage = trim((string) ($response->json('message') ?? ''));
+        $causes = $response->json('cause');
+        $causeDetails = [];
+
+        if (is_array($causes)) {
+            $errorsOnly = array_values(array_filter(
+                $causes,
+                static fn ($c) => is_array($c) && (($c['type'] ?? 'error') === 'error')
+            ));
+            $sourceCauses = ! empty($errorsOnly) ? $errorsOnly : $causes;
+
+            foreach ($sourceCauses as $cause) {
+                if (is_array($cause) && ! empty($cause['message'])) {
+                    $causeDetails[] = trim((string) $cause['message']);
+                }
+            }
+        }
+
+        if ($baseMessage === '') {
+            $baseMessage = trim((string) ($response->json('error') ?? $response->body()));
+        }
+
+        $message = ! empty($causeDetails)
+            ? $baseMessage . ' — ' . implode(' | ', array_unique($causeDetails))
+            : $baseMessage;
 
         if ($status === 404) {
             throw new MercadoLibreNotFoundException("{$contextMessage} (HTTP 404): {$message}");

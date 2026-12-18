@@ -74,9 +74,12 @@ Route::prefix('admin')
         Route::get('/articulos/auditoria-medidas/exportar', [ProductDimensionsAuditController::class, 'export'])->name('products.dimensions-audit.export');
         Route::patch('/articulos/{product}/dimensiones', [ProductDimensionsAuditController::class, 'update'])->name('products.dimensions.update');
         Route::get('/articulos/crear', [ProductController::class, 'create'])->name('products.create');
+        Route::get('/articulos/ml/categorias-sugeridas', [ProductController::class, 'suggestMercadoLibreCategories'])->name('products.ml-categories');
+        Route::get('/articulos/ml/categorias/{categoryId}/atributos', [ProductController::class, 'mercadoLibreCategoryAttributes'])->name('products.ml-category-attributes');
         Route::post('/articulos', [ProductController::class, 'store'])->name('products.store');
         Route::post('/articulos/sincronizar-meli', [ProductController::class, 'syncFromMercadoLibre'])->name('products.sync-meli');
         Route::post('/articulos/{product}/sincronizar-ml', [ProductController::class, 'pushToMercadoLibre'])->name('products.push-meli');
+        Route::post('/articulos/{product}/desvincular-ml', [ProductController::class, 'unlinkMercadoLibre'])->name('products.unlink-meli');
         Route::get('/articulos/{product}/editar', [ProductController::class, 'edit'])->name('products.edit');
         Route::put('/articulos/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::delete('/articulos/{product}', [ProductController::class, 'destroy'])->name('products.destroy');

@@ -159,8 +159,13 @@ const scopeTabs = [
             </div>
 
             <!-- Tabs + Filtros -->
-            <div class="bg-blue-50 border border-blue-200 text-blue-900 rounded-card px-4 py-3 text-xs leading-relaxed">
-                <strong>Protección automática para Mercado Libre:</strong> cada vez que guardas peso y medidas se protegen de inmediato en la tienda (<code class="font-mono">dimensions_locked</code>) y su envío a Mercado Libre se agrupa en cola cada <strong>15 segundos</strong> (máx. 25 piezas/min), por lo que corregir un error dos veces en la misma fila no provoca bloqueos.
+            <div class="bg-blue-50 border border-blue-200 text-blue-900 rounded-card px-4 py-3 text-xs leading-relaxed space-y-1.5">
+                <p>
+                    <strong>Protección automática para Mercado Libre:</strong> cada vez que guardas peso y medidas se protegen de inmediato en la tienda (<code class="font-mono">dimensions_locked</code>) y su envío a Mercado Libre se agrupa en cola cada <strong>15 segundos</strong> (máx. 25 piezas/min), por lo que corregir un error dos veces en la misma fila no provoca bloqueos.
+                </p>
+                <p>
+                    <strong>¿Ves medidas distintas en Mercado Libre para un artículo "Sin medidas confirmadas"?</strong> Cuando el vendedor no ha guardado medidas propias (<code class="font-mono">SELLER_PACKAGE_*</code>), Mercado Libre muestra en su panel un cálculo interno que no expone por API. Captura aquí las medidas reales (en ML <em>Profundidad</em> equivale a <strong>Largo</strong>) y pulsa <strong>Guardar y proteger</strong> para enviarlas directo a Mercado Libre.
+                </p>
             </div>
 
             <div class="bg-white rounded-card border border-border p-4 shadow-xs space-y-4">
@@ -232,7 +237,7 @@ const scopeTabs = [
                                 <th class="px-4 py-3 text-left font-extrabold">Artículo / SKU</th>
                                 <th class="px-3 py-3 text-left font-extrabold">Hallazgo</th>
                                 <th class="px-2 py-3 text-left font-extrabold w-24">Peso (kg)</th>
-                                <th class="px-2 py-3 text-left font-extrabold w-24">Largo (cm)</th>
+                                <th class="px-2 py-3 text-left font-extrabold w-28" title="En Mercado Libre aparece como Profundidad">Largo / Prof. (cm)</th>
                                 <th class="px-2 py-3 text-left font-extrabold w-24">Ancho (cm)</th>
                                 <th class="px-2 py-3 text-left font-extrabold w-24">Alto (cm)</th>
                                 <th class="px-4 py-3 text-right font-extrabold">Acciones</th>
@@ -302,8 +307,8 @@ const scopeTabs = [
                                     <input
                                         v-model="drafts[row.id].weight_kg"
                                         type="number"
-                                        step="0.01"
-                                        min="0.1"
+                                        step="0.001"
+                                        min="0.01"
                                         class="w-24 rounded-base border border-border bg-surface px-2 py-1.5 text-xs font-mono text-dark focus:border-primary focus:bg-white"
                                     />
                                 </td>

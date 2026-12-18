@@ -36,13 +36,13 @@ class ProductDimensionsAuditController extends Controller
     public function update(Request $request, Product $product): RedirectResponse
     {
         $validated = $request->validate([
-            'weight_kg' => ['required', 'numeric', 'min:0.1', 'max:5000'],
+            'weight_kg' => ['required', 'numeric', 'min:0.01', 'max:5000'],
             'length_cm' => ['required', 'numeric', 'min:1', 'max:1000'],
             'width_cm' => ['required', 'numeric', 'min:1', 'max:1000'],
             'height_cm' => ['required', 'numeric', 'min:1', 'max:1000'],
             'dimensions_locked' => ['nullable', 'boolean'],
         ], [
-            'weight_kg.min' => 'El peso debe ser mayor a 0.1 kg.',
+            'weight_kg.min' => 'El peso debe ser de al menos 0.01 kg (10 g).',
             'length_cm.min' => 'El largo debe ser de al menos 1 cm.',
             'width_cm.min' => 'El ancho debe ser de al menos 1 cm.',
             'height_cm.min' => 'El alto debe ser de al menos 1 cm.',
