@@ -6,6 +6,7 @@ use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\Product;
 use App\Models\ProductPhoto;
 use App\Services\MercadoLibre\MercadoLibreProductPushService;
+use App\Services\MercadoLibre\MercadoLibreSyncEventService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -180,6 +181,7 @@ class AdminProductService
             'mercadolibre_sync_status' => $product->mercadolibre_sync_status,
             'mercadolibre_sync_error' => $product->mercadolibre_sync_error,
             'mercadolibre_pushed_at' => $product->mercadolibre_pushed_at?->toIso8601String(),
+            'ml_sync_events' => app(MercadoLibreSyncEventService::class)->getRecentForProduct($product, 10),
             'sku' => $product->sku,
             'part_number' => $product->part_number ?? '',
             'oem_number' => $product->oem_number ?? '',
@@ -388,6 +390,8 @@ class AdminProductService
      */
     public function unlinkMercadoLibre(Product $product): void
     {
+        $oldMlId = $product->mercadolibre_id;
+
         $product->update([
             'mercadolibre_id' => null,
             'mercadolibre_permalink' => null,
@@ -395,6 +399,29 @@ class AdminProductService
             'mercadolibre_sync_error' => null,
             'mercadolibre_pushed_at' => null,
         ]);
+
+        app(MercadoLibreSyncEventService::class)->record(
+            $product->id,
+            $oldMlId,
+            MercadoLibreSyncEventService::DIRECTION_WEB_TO_ML,
+            'manual',
+            'unlinked',
+            "Artículo desvinculado manualmente de {$oldMlId}; quedó independiente en la web."
+        );
+    }
+
+    /**
+     * Finaliza una publicación en Mercado Libre (`closed`) y archiva el producto en web (`draft`, stock 0)
+     * preservando su historial en la tienda.
+     *
+     * @return array{status: string, message: string}
+     */
+    public function closeMercadoLibre(Product $product, MercadoLibreProductPushService $pushService): array
+    {
+        $result = $pushService->closeListing($product);
+        app(CatalogService::class)->clearFilterOptionsCache();
+
+        return $result;
     }
 
     /**
@@ -535,7 +562,7 @@ class AdminProductService
         $productId = $product->id;
 
         if (! empty($product->mercadolibre_id)) {
-            if ($isCreate) {
+            if ($isCreate || $product->mercadolibre_sync_status === 'closed') {
                 return;
             }
 

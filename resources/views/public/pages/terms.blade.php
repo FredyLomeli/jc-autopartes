@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
 @endphp
 
 @section('content')

@@ -7,7 +7,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $photos = $product->photos->count() > 0
         ? $product->photos->map(fn ($p) => ['url' => $p->url, 'alt' => $p->alt_text ?: $product->title])->values()->all()
         : [['url' => $product->primary_photo_url, 'alt' => $product->title]];
@@ -406,7 +406,7 @@
                             </div>
                             <div class="py-2 flex justify-between">
                                 <dt class="text-gray-600">Ubicación de Salida</dt>
-                                <dd class="font-semibold text-dark">Tepatitlán de Morelos, Jal. (C.P. 47600)</dd>
+                                <dd class="font-semibold text-dark">{{ $business['city'] }} (C.P. {{ $business['postal_code'] }})</dd>
                             </div>
                         </dl>
                     </div>

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Contracts\MarketplaceClient;
 use App\Jobs\ProcessMercadoLibreWebhookJob;
 use App\Jobs\SyncMercadoLibreIncrementalJob;
+use App\Jobs\SyncMercadoLibreOrdersJob;
 use App\Jobs\SyncProductStockToMercadoLibreJob;
 use App\Jobs\SyncProductToMercadoLibreJob;
 use App\Models\MarketplaceToken;
@@ -476,5 +477,146 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
         );
 
         $this->assertDatabaseMissing('products', ['mercadolibre_id' => 'MLM6794981586']);
+    }
+
+    public function test_webhook_job_has_progressive_backoff_and_five_attempts(): void
+    {
+        $job = new ProcessMercadoLibreWebhookJob('items', '/items/MLM123456', '99887766');
+
+        $this->assertSame(5, $job->tries);
+        $this->assertSame([15, 45, 120, 300], $job->backoff());
+    }
+
+    public function test_sync_incremental_job_accumulates_report_across_statuses_and_reconciles_missing_published(): void
+    {
+        $this->createConnectedMeliToken();
+
+        $stalePublished = Product::query()->create([
+            'mercadolibre_id' => 'MLM888111000',
+            'title' => 'Sensor Cerrado Sin Webhook',
+            'slug' => 'sensor-cerrado-sin-webhook',
+            'sku' => 'SEN-8881',
+            'category' => 'Eléctrico y Sensores',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Versa',
+            'year_start' => 2018,
+            'year_end' => 2020,
+            'condition' => 'A',
+            'price' => 950.00,
+            'stock' => 2,
+            'status' => 'published',
+            'last_synced_at' => now()->subDays(2),
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/users/99887766/items/search*' => Http::sequence()
+                ->push(['results' => ['MLM3001001'], 'scroll_id' => null, 'paging' => ['total' => 1]], 200)
+                ->push(['results' => ['MLM3001002'], 'scroll_id' => null, 'paging' => ['total' => 1]], 200),
+            'https://api.mercadolibre.com/items?ids=MLM3001001' => Http::response([
+                [
+                    'code' => 200,
+                    'body' => [
+                        'id' => 'MLM3001001',
+                        'title' => 'Motor Versa Activo',
+                        'price' => 18500,
+                        'available_quantity' => 1,
+                        'status' => 'active',
+                        'category_id' => 'MLM169191',
+                        'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'ACT-1']],
+                        'pictures' => [],
+                    ],
+                ],
+            ], 200),
+            'https://api.mercadolibre.com/items?ids=MLM3001002' => Http::response([
+                [
+                    'code' => 200,
+                    'body' => [
+                        'id' => 'MLM3001002',
+                        'title' => 'Faro Versa Pausado',
+                        'price' => 2200,
+                        'available_quantity' => 1,
+                        'status' => 'paused',
+                        'category_id' => 'MLM158318',
+                        'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'PAU-2']],
+                        'pictures' => [],
+                    ],
+                ],
+            ], 200),
+            'https://api.mercadolibre.com/items?ids=MLM888111000' => Http::response([
+                [
+                    'code' => 200,
+                    'body' => [
+                        'id' => 'MLM888111000',
+                        'title' => 'Sensor Cerrado Sin Webhook',
+                        'price' => 950,
+                        'available_quantity' => 0,
+                        'status' => 'closed',
+                        'sub_status' => ['deleted'],
+                        'attributes' => [],
+                        'pictures' => [],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        Queue::fake([SyncMercadoLibreIncrementalJob::class]);
+
+        $syncService = app(MercadoLibreCatalogSyncService::class);
+        $oauthService = app(MercadoLibreOAuthService::class);
+        $startedAt = now()->subSeconds(5)->toIso8601String();
+
+        // Lote 1: active
+        (new SyncMercadoLibreIncrementalJob(
+            limit: 50,
+            status: 'active',
+            autoContinue: true,
+            remainingStatuses: ['paused'],
+            resetReport: true,
+            runStartedAt: $startedAt,
+        ))->handle($syncService, $oauthService);
+
+        // Lote 2: transición a paused (simula ejecución del job encadenado)
+        (new SyncMercadoLibreIncrementalJob(
+            limit: 50,
+            status: 'paused',
+            autoContinue: true,
+            remainingStatuses: [],
+            resetReport: false,
+            isStatusTransition: true,
+            runStartedAt: $startedAt,
+        ))->handle($syncService, $oauthService);
+
+        $report = $syncService->getDiagnosticReport();
+        $this->assertSame(2, $report['resumen']['total_publicaciones_detectadas']);
+        $this->assertSame(2, $report['resumen']['total_procesados_acumulados']);
+
+        $stalePublished->refresh();
+        $this->assertSame('draft', $stalePublished->status);
+        $this->assertSame(0, $stalePublished->stock);
+        $this->assertDatabaseHas('products', ['id' => $stalePublished->id]);
+    }
+
+    public function test_sync_orders_job_releases_cleanly_on_http_429_rate_limit(): void
+    {
+        $this->createConnectedMeliToken();
+
+        Http::fake([
+            'https://api.mercadolibre.com/orders/search*' => Http::response(
+                ['message' => 'local_rate_limited'],
+                429,
+                ['Retry-After' => '25']
+            ),
+        ]);
+
+        $job = \Mockery::mock(SyncMercadoLibreOrdersJob::class, [4, 50])->makePartial();
+        $job->shouldReceive('release')->once()->with(25);
+
+        $job->handle(
+            app(MercadoLibreOrdersSyncService::class),
+            app(MercadoLibreOAuthService::class),
+        );
+
+        $this->assertSame(5, $job->tries);
+        $this->assertSame([15, 45, 90], $job->backoff());
     }
 }

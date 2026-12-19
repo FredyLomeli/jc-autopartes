@@ -89,7 +89,11 @@ class CompanySettingService
      */
     public function getPrimaryWhatsappDisplay(): string
     {
-        $configured = trim((string) $this->get('contact_whatsapp_1', ''));
+        try {
+            $configured = trim((string) $this->get('contact_whatsapp_1', ''));
+        } catch (\Throwable) {
+            $configured = '';
+        }
 
         if ($configured !== '') {
             return $configured;
@@ -124,6 +128,92 @@ class CompanySettingService
         }
 
         return $url;
+    }
+
+    /**
+     * Obtiene el perfil comercial dinámico combinando `site_settings` (BD) con respaldos de `config('business')`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getBusinessProfile(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $fallback = (array) config('business', []);
+        $setting = static function (string $key, mixed $default = '') use ($all): string {
+            $val = trim((string) ($all[$key] ?? ''));
+
+            return $val !== '' ? $val : trim((string) $default);
+        };
+
+        $name = $setting('company_name', $fallback['name'] ?? 'JC Autopartes');
+        $tagline = $setting('company_slogan', $fallback['tagline'] ?? 'Refacciones y Autopartes Originales Usadas con Garantía Escrita');
+        $branch = $setting('contact_branch', 'Matriz Tepatitlán');
+
+        $street = trim((string) ($all['contact_address'] ?? ''));
+        $colony = trim((string) ($all['contact_colony'] ?? ''));
+        $zip = trim((string) ($all['contact_zip'] ?? ''));
+        $city = $setting('contact_city', $fallback['city'] ?? 'Tepatitlán de Morelos, Jalisco');
+
+        if ($street !== '') {
+            $parts = [$street];
+            if ($colony !== '') {
+                $parts[] = 'Col. ' . $colony;
+            }
+            if ($zip !== '') {
+                $parts[] = 'C.P. ' . $zip;
+            }
+            if ($city !== '') {
+                $parts[] = $city;
+            }
+            $address = implode(', ', $parts);
+        } else {
+            $address = (string) ($fallback['address'] ?? 'Tepatitlán de Morelos, Jalisco');
+        }
+
+        $whatsappDisplay = $this->getPrimaryWhatsappDisplay();
+        $whatsappNumber = $this->getPrimaryWhatsappNumber();
+
+        $phoneDisplay = $setting('contact_phone_office', $fallback['phone_display'] ?? '');
+        $phoneDigits = preg_replace('/\D+/', '', $phoneDisplay) ?? '';
+        $phoneLink = $phoneDigits !== ''
+            ? (strlen($phoneDigits) === 10 ? '+52' . $phoneDigits : '+' . $phoneDigits)
+            : (string) ($fallback['phone_link'] ?? '');
+
+        $email = $setting('contact_email', $fallback['email'] ?? '');
+
+        $weekdays = $setting('schedule_weekday', $fallback['hours']['weekdays'] ?? '');
+        $saturday = $setting('schedule_saturday', $fallback['hours']['saturday'] ?? '');
+        $sunday = (string) ($fallback['hours']['sunday'] ?? 'Domingos: Cerrado');
+
+        return [
+            ...$fallback,
+            'name' => $name,
+            'tagline' => $tagline,
+            'branch' => $branch,
+            'address' => $address,
+            'city' => $city,
+            'postal_code' => $zip !== '' ? $zip : (string) ($fallback['postal_code'] ?? ''),
+            'whatsapp_display' => $whatsappDisplay,
+            'whatsapp_number' => $whatsappNumber,
+            'whatsapp_url' => $this->buildPrimaryWhatsappUrl(),
+            'whatsapp_secondary_display' => $setting('contact_whatsapp_2', ''),
+            'whatsapp_secondary_url' => $setting('contact_whatsapp_2_url', ''),
+            'phone_display' => $phoneDisplay,
+            'phone_link' => $phoneLink,
+            'email' => $email,
+            'maps_url' => $setting('contact_maps_url', ''),
+            'maps_embed' => $setting('contact_maps_embed', ''),
+            'hours' => [
+                'weekdays' => $weekdays,
+                'saturday' => $saturday,
+                'sunday' => $sunday,
+            ],
+        ];
     }
 
     /**

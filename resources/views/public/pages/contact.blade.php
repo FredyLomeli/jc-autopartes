@@ -1,12 +1,12 @@
+@php
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
+@endphp
+
 @extends('layouts.public', [
-    'title' => 'Contacto y Ubicación en Tepatitlán, Jalisco',
-    'metaDescription' => 'Visítanos en Blvd. Lic. Anacleto González Flores Sur #2090, C.P. 47600, Tepatitlán de Morelos, Jalisco, o cotiza al WhatsApp 33 3166 5290 y Tel. 378 688 2205.',
+    'title' => 'Contacto y Ubicación en ' . ($business['city'] ?? 'Tepatitlán, Jalisco'),
+    'metaDescription' => 'Visítanos en ' . $business['address'] . ', o cotiza al WhatsApp ' . $business['whatsapp_display'] . ' y Tel. ' . $business['phone_display'] . '.',
     'canonicalUrl' => route('pages.contact'),
 ])
-
-@php
-    $business = config('business');
-@endphp
 
 @section('content')
     <div class="bg-white border-b border-border">

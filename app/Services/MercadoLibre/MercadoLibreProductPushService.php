@@ -72,6 +72,7 @@ class MercadoLibreProductPushService
             if ($remoteStatus === 'closed') {
                 $msg = 'Publicación finalizada en Mercado Libre; no admite cambios directos.';
                 $this->recordPushOutcome($product, 'error', $msg);
+                $this->recordSyncEvent($product->id, $externalId, $mode, 'closed', $msg);
 
                 return [
                     'status' => 'error',
@@ -108,6 +109,18 @@ class MercadoLibreProductPushService
 
             $this->recordPushOutcome($product, $outcomeStatus, $outcomeNote);
 
+            $eventType = match ($mode) {
+                self::MODE_DIMENSIONS => 'dimensions_sync',
+                self::MODE_STOCK => 'stock_sync',
+                default => 'updated',
+            };
+            $eventSummary = $outcomeNote ?? match ($mode) {
+                self::MODE_DIMENSIONS => "Medidas y peso enviados a ML ({$product->weight_kg} kg, {$product->length_cm}x{$product->width_cm}x{$product->height_cm} cm).",
+                self::MODE_STOCK => 'Existencias sincronizadas con Mercado Libre.',
+                default => 'Ficha actualizada en Mercado Libre (campos: ' . implode(', ', array_keys($payload)) . ').',
+            };
+            $this->recordSyncEvent($product->id, $externalId, $mode, $eventType, $eventSummary);
+
             Log::info('[PushWebToML] Artículo sincronizado hacia Mercado Libre.', [
                 'product_id' => $product->id,
                 'mercadolibre_id' => $externalId,
@@ -122,6 +135,7 @@ class MercadoLibreProductPushService
             ];
         } catch (Throwable $e) {
             $this->recordPushOutcome($product, 'error', $e->getMessage());
+            $this->recordSyncEvent($product->id, $externalId, $mode, 'error', $e->getMessage());
 
             Log::error('[PushWebToML] Error al sincronizar artículo hacia Mercado Libre.', [
                 'product_id' => $product->id,
@@ -199,6 +213,8 @@ class MercadoLibreProductPushService
         $targetStock = $this->stockService->getAvailableStock($product);
         $shouldPause = $pauseAfterCreate || $product->status !== 'published' || $targetStock <= 0;
 
+        $autoDefaults = $this->resolveCategoryAutoDefaultAttributes($categoryId);
+
         $payload = [
             'category_id' => $categoryId,
             'price' => $targetPrice,
@@ -216,7 +232,7 @@ class MercadoLibreProductPushService
                 'local_pick_up' => false,
             ],
             'pictures' => $resolvedPictures['pictures'],
-            'attributes' => $this->buildCreateAttributes($product),
+            'attributes' => $this->buildCreateAttributes($product, $autoDefaults),
         ];
 
         $isUserProduct = $this->isUserProductSeller();
@@ -232,6 +248,7 @@ class MercadoLibreProductPushService
             throw $e;
         } catch (Throwable $e) {
             $this->recordPushOutcome($product, 'error', $e->getMessage());
+            $this->recordSyncEvent($product->id, null, self::MODE_PUBLISH, 'error', 'Error al crear en ML: ' . $e->getMessage());
 
             Log::error('[PublishWebToML] Error al crear publicación en Mercado Libre.', [
                 'product_id' => $product->id,
@@ -287,6 +304,8 @@ class MercadoLibreProductPushService
         $defaultSuccessMsg = $shouldPause
             ? "Publicado en Mercado Libre en estado pausado ({$newMlId})."
             : "Publicado en Mercado Libre correctamente ({$newMlId}).";
+
+        $this->recordSyncEvent($product->id, $newMlId, self::MODE_PUBLISH, 'created', $outcomeNote ?? $defaultSuccessMsg);
 
         return [
             'status' => $outcomeStatus,
@@ -356,7 +375,119 @@ class MercadoLibreProductPushService
                 return $this->client->createListing($payload);
             }
 
+            if ((str_contains($msg, 'gtin') || str_contains($msg, 'empty_gtin_reason') || str_contains($msg, 'body.required_fields'))
+                && ! $this->payloadHasAttribute($payload, 'EMPTY_GTIN_REASON')) {
+                $payload['attributes'] = array_values(array_merge(
+                    (array) ($payload['attributes'] ?? []),
+                    [['id' => 'EMPTY_GTIN_REASON', 'value_name' => 'El producto no tiene código registrado']]
+                ));
+
+                return $this->client->createListing($payload);
+            }
+
             throw $e;
+        }
+    }
+
+    /**
+     * Finaliza (`status = closed`) una publicación en Mercado Libre y archiva el producto en la web (`draft`, stock 0)
+     * preservando su registro histórico.
+     *
+     * @return array{status: string, message: string}
+     */
+    public function closeListing(Product $product): array
+    {
+        if (empty($product->mercadolibre_id)) {
+            return [
+                'status' => 'skipped',
+                'message' => 'El artículo no tiene un ID de Mercado Libre vinculado.',
+            ];
+        }
+
+        if (! $this->oauthService->getActiveToken()) {
+            return [
+                'status' => 'error',
+                'message' => 'Sin cuenta de Mercado Libre conectada para finalizar la publicación.',
+            ];
+        }
+
+        $externalId = trim((string) $product->mercadolibre_id);
+        $alreadyUnavailable = false;
+
+        try {
+            $remote = $this->client->fetchListing($externalId);
+            $remoteStatus = strtolower((string) ($remote['status'] ?? 'active'));
+
+            if ($remoteStatus !== 'closed') {
+                $this->client->updateListing($externalId, ['status' => 'closed']);
+            } else {
+                $alreadyUnavailable = true;
+            }
+        } catch (MercadoLibreNotFoundException) {
+            $alreadyUnavailable = true;
+        } catch (MercadoLibreRateLimitException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            $this->recordPushOutcome($product, 'error', $e->getMessage());
+            $this->recordSyncEvent($product->id, $externalId, 'manual', 'error', 'Error al finalizar en ML: ' . $e->getMessage());
+
+            return [
+                'status' => 'error',
+                'message' => 'No se pudo finalizar la publicación en Mercado Libre: ' . $e->getMessage(),
+            ];
+        }
+
+        $note = $alreadyUnavailable
+            ? 'La publicación ya se encontraba finalizada en Mercado Libre; archivada en la tienda web.'
+            : 'Publicación finalizada en Mercado Libre y archivada en la tienda web.';
+
+        $product->update([
+            'status' => 'draft',
+            'mercadolibre_sync_status' => 'closed',
+            'mercadolibre_sync_error' => $note,
+            'mercadolibre_pushed_at' => now(),
+        ]);
+        $this->stockService->setStock($product, 0);
+        $this->recordSyncEvent($product->id, $externalId, 'manual', 'closed', $note);
+
+        return [
+            'status' => 'closed',
+            'message' => $note,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function payloadHasAttribute(array $payload, string $attributeId): bool
+    {
+        $target = strtoupper($attributeId);
+        foreach ((array) ($payload['attributes'] ?? []) as $attr) {
+            if (is_array($attr) && strtoupper((string) ($attr['id'] ?? '')) === $target) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function resolveCategoryAutoDefaultAttributes(string $categoryId): array
+    {
+        try {
+            $required = app(MercadoLibrePublishMetadataService::class)->getRequiredAttributes($categoryId);
+            $defaults = [];
+            foreach ($required as $attr) {
+                if (! empty($attr['id']) && ! empty($attr['auto_default'])) {
+                    $defaults[strtoupper((string) $attr['id'])] = (string) $attr['auto_default'];
+                }
+            }
+
+            return $defaults;
+        } catch (Throwable) {
+            return [];
         }
     }
 
@@ -609,9 +740,10 @@ class MercadoLibreProductPushService
     /**
      * Construye los atributos completos para crear una publicación nueva en ML (`POST /items`).
      *
+     * @param  array<string, string>  $categoryAutoDefaults
      * @return array<int, array{id: string, value_name: string}>
      */
-    private function buildCreateAttributes(Product $product): array
+    private function buildCreateAttributes(Product $product, array $categoryAutoDefaults = []): array
     {
         $byId = [];
 
@@ -632,6 +764,10 @@ class MercadoLibreProductPushService
 
         foreach ($this->buildPackageAttributes($product) as $attr) {
             $addAttr($attr['id'], $attr['value_name']);
+        }
+
+        foreach ($categoryAutoDefaults as $attrId => $defaultVal) {
+            $addAttr((string) $attrId, (string) $defaultVal);
         }
 
         foreach ((array) ($product->mercadolibre_publish_attributes ?? []) as $attrId => $attrValue) {
@@ -793,5 +929,19 @@ class MercadoLibreProductPushService
         } catch (Throwable) {
             // Silencioso en pruebas sin columna o modelo desconectado
         }
+    }
+
+    private function recordSyncEvent(?int $productId, ?string $mlId, string $mode, string $event, string $summary): void
+    {
+        $trigger = $mode === self::MODE_DIMENSIONS ? 'audit' : 'manual';
+
+        app(MercadoLibreSyncEventService::class)->record(
+            $productId,
+            $mlId,
+            MercadoLibreSyncEventService::DIRECTION_WEB_TO_ML,
+            $trigger,
+            $event,
+            $summary
+        );
     }
 }

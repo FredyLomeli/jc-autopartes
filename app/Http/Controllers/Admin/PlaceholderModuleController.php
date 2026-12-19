@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\CompanySettingService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -26,7 +27,7 @@ class PlaceholderModuleController extends Controller
     public function settings(): Response
     {
         return Inertia::render('Admin/Settings/Index', [
-            'business' => config('business'),
+            'business' => app(CompanySettingService::class)->getBusinessProfile(),
             'mercadolibre' => $this->meliOAuth->getConnectionStatus(),
         ]);
     }

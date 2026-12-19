@@ -38,6 +38,9 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
         public bool $autoContinue = false,
         public bool $fixture = false,
         public array $remainingStatuses = [],
+        public bool $resetReport = true,
+        public bool $isStatusTransition = false,
+        public ?string $runStartedAt = null,
     ) {}
 
     public function handle(
@@ -60,6 +63,8 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
             }
         }
 
+        $effectiveRunStartedAt = $this->runStartedAt ?? now()->toIso8601String();
+
         if (! $this->fixture) {
             Cache::put(
                 MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY,
@@ -76,6 +81,8 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                 'status' => $this->status,
                 'fixture' => $this->fixture,
                 'mode' => 'segundo_plano_queue',
+                'reset_report' => $this->resetReport,
+                'is_status_transition' => $this->isStatusTransition,
             ]);
 
             Log::info("[SyncMercadoLibreJob] Lote procesado con éxito: {$result['processed_count']} piezas ({$result['created_count']} nuevas, {$result['updated_count']} actualizadas).");
@@ -90,6 +97,9 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     autoContinue: true,
                     fixture: $this->fixture,
                     remainingStatuses: $this->remainingStatuses,
+                    resetReport: false,
+                    isStatusTransition: false,
+                    runStartedAt: $effectiveRunStartedAt,
                 )->delay(now()->addSeconds(2));
             } elseif ($this->autoContinue && ! empty($this->remainingStatuses)) {
                 $nextStatus = $this->remainingStatuses[0];
@@ -103,8 +113,20 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     autoContinue: true,
                     fixture: $this->fixture,
                     remainingStatuses: $restStatuses,
+                    resetReport: false,
+                    isStatusTransition: true,
+                    runStartedAt: $effectiveRunStartedAt,
                 )->delay(now()->addSeconds(2));
             } elseif (! $this->fixture) {
+                if ($this->autoContinue) {
+                    try {
+                        $syncService->reconcileMissingPublishedListings($effectiveRunStartedAt);
+                    } catch (Throwable $reconcileError) {
+                        Log::warning('[SyncMercadoLibreJob] Error no fatal en conciliación de publicaciones ausentes.', [
+                            'error' => $reconcileError->getMessage(),
+                        ]);
+                    }
+                }
                 Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
             }
         } catch (Throwable $e) {

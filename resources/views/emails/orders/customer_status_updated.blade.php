@@ -41,7 +41,7 @@
             default => 'Actualización en el estado de tu pedido',
         };
         $waText = "Hola JC Autopartes, tengo una consulta sobre mi pedido {$order->order_number}.";
-        $waNumber = preg_replace('/\D+/', '', (string) ($business['whatsapp_number'] ?? '523331665290'));
+        $waNumber = preg_replace('/\D+/', '', (string) ($business['whatsapp_number'] ?? '523781455737'));
     @endphp
     <div class="wrapper">
         <table role="presentation" class="main-card" align="center" cellpadding="0" cellspacing="0">

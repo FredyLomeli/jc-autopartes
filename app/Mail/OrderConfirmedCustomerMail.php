@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Order;
+use App\Services\CompanySettingService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
@@ -21,16 +22,16 @@ class OrderConfirmedCustomerMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $businessName = (string) config('business.name', 'JC Autopartes');
+        $business = app(CompanySettingService::class)->getBusinessProfile();
+        $businessName = (string) ($business['name'] ?? 'JC Autopartes');
+        $businessEmail = (string) ($business['email'] ?? 'jcautopartes.mx@gmail.com');
         $subject = ($this->order->isCashOnPickup() && ! $this->order->isPaid())
             ? "¡Pedido Apartado! Pago en efectivo al recoger — Orden {$this->order->order_number} en {$businessName}"
             : "¡Pago Confirmado! Tu orden {$this->order->order_number} en {$businessName}";
 
         return new Envelope(
             subject: $subject,
-            replyTo: [
-                new Address((string) config('business.email', 'jcautopartes.mx@gmail.com'), $businessName),
-            ]
+            replyTo: $businessEmail !== '' ? [new Address($businessEmail, $businessName)] : []
         );
     }
 
@@ -40,7 +41,7 @@ class OrderConfirmedCustomerMail extends Mailable
             view: 'emails.orders.customer_confirmed',
             with: [
                 'order' => $this->order,
-                'business' => config('business'),
+                'business' => app(CompanySettingService::class)->getBusinessProfile(),
             ]
         );
     }

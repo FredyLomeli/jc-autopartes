@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Contracts\MarketplaceClient;
 use App\Models\Product;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use App\Services\MercadoLibre\MercadoLibreSyncEventService;
 use App\Services\StockService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -61,6 +62,14 @@ class SyncProductStockToMercadoLibreJob implements ShouldQueue
                     'product_id' => $product->id,
                     'mercadolibre_id' => $externalId,
                 ]);
+                app(MercadoLibreSyncEventService::class)->record(
+                    $product->id,
+                    $externalId,
+                    MercadoLibreSyncEventService::DIRECTION_WEB_TO_ML,
+                    'checkout',
+                    'closed',
+                    'No se actualizó stock en ML porque la publicación está finalizada (closed).'
+                );
 
                 return;
             }
@@ -79,13 +88,32 @@ class SyncProductStockToMercadoLibreJob implements ShouldQueue
 
             $client->updateAvailableStock($externalId, $targetStock, $targetStatus);
 
+            $effectiveStatus = $targetStatus ?? $remoteStatus;
+            app(MercadoLibreSyncEventService::class)->record(
+                $product->id,
+                $externalId,
+                MercadoLibreSyncEventService::DIRECTION_WEB_TO_ML,
+                'checkout',
+                'stock_sync',
+                "Existencias enviadas a ML: {$targetStock} u. (estado {$effectiveStatus})."
+            );
+
             Log::info('[SyncStockWebToML] Existencia sincronizada hacia Mercado Libre.', [
                 'product_id' => $product->id,
                 'mercadolibre_id' => $externalId,
                 'available_quantity' => $targetStock,
-                'status' => $targetStatus ?? $remoteStatus,
+                'status' => $effectiveStatus,
             ]);
         } catch (Throwable $e) {
+            app(MercadoLibreSyncEventService::class)->record(
+                $product->id,
+                $externalId,
+                MercadoLibreSyncEventService::DIRECTION_WEB_TO_ML,
+                'checkout',
+                'error',
+                'Error al actualizar stock en ML: ' . $e->getMessage()
+            );
+
             Log::error('[SyncStockWebToML] Error al actualizar existencia en Mercado Libre.', [
                 'product_id' => $product->id,
                 'mercadolibre_id' => $externalId,

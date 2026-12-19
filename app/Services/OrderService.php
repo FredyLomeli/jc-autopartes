@@ -363,9 +363,10 @@ class OrderService
                     ->send(new OrderConfirmedCustomerMail($order));
             }
 
-            $adminEmail = config('business.email');
+            $business = app(CompanySettingService::class)->getBusinessProfile();
+            $adminEmail = $business['email'] ?? config('business.email');
             if (! empty($adminEmail)) {
-                Mail::to($adminEmail, 'Almacén JC Autopartes')
+                Mail::to($adminEmail, 'Almacén ' . ($business['name'] ?? 'JC Autopartes'))
                     ->send(new OrderNotificationAdminMail($order));
             }
         } catch (\Throwable $e) {

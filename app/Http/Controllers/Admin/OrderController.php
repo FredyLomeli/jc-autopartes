@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Services\AdminOrderService;
+use App\Services\CompanySettingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -47,7 +48,7 @@ class OrderController extends Controller
 
         return Inertia::render('Admin/Orders/Show', [
             'order' => $orderDetails,
-            'business' => config('business'),
+            'business' => app(CompanySettingService::class)->getBusinessProfile(),
         ]);
     }
 

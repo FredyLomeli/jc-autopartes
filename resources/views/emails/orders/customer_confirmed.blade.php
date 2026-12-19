@@ -177,7 +177,7 @@
                         <a href="{{ route('pages.warranty') }}" style="color: #E31221; font-weight: 600;">Política de Garantía Oficial</a>.
                     </p>
                     <p style="margin: 0; color: #9ca3af;">
-                        JC Autopartes · {{ $business['address'] }} · Tepatitlán de Morelos, Jalisco.
+                        {{ $business['name'] ?? 'JC Autopartes' }} · {{ $business['address'] }}.
                     </p>
                 </td>
             </tr>

@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $settings = $companySettings ?? [];
     $companyName = $settings['company_name'] ?? $business['name'];
     $companyEmail = $settings['contact_email'] ?? $business['email'];

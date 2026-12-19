@@ -10,6 +10,7 @@ use App\Models\ProductPhoto;
 use App\Services\CatalogService;
 use App\Services\PriceService;
 use App\Services\StockService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -148,6 +149,14 @@ class MercadoLibreCatalogSyncService
 
                 if ($result['is_new']) {
                     $createdCount++;
+                    app(MercadoLibreSyncEventService::class)->record(
+                        $result['product']->id,
+                        $result['product']->mercadolibre_id,
+                        MercadoLibreSyncEventService::DIRECTION_ML_TO_WEB,
+                        'cron',
+                        'created',
+                        'Importado desde Mercado Libre (estatus: ' . ($payload['status'] ?? 'active') . ').'
+                    );
                 } else {
                     $updatedCount++;
                 }
@@ -255,6 +264,19 @@ class MercadoLibreCatalogSyncService
         $mapped = $this->mapper->map($payload);
         $result = $this->persistMappedPayload($payload, $mapped);
 
+        $eventType = $result['is_new']
+            ? 'created'
+            : ($remoteStatus === 'paused' ? 'paused' : 'updated');
+
+        app(MercadoLibreSyncEventService::class)->record(
+            $result['product']->id,
+            $cleanId,
+            MercadoLibreSyncEventService::DIRECTION_ML_TO_WEB,
+            'webhook',
+            $eventType,
+            "Sincronizado desde ML (estatus: {$remoteStatus}, stock: {$mapped['target_stock']})."
+        );
+
         app(CatalogService::class)->clearFilterOptionsCache();
 
         return $result;
@@ -263,8 +285,12 @@ class MercadoLibreCatalogSyncService
     /**
      * @return array{product: ?Product, is_new: bool, deleted_remote: bool}
      */
-    private function handleUnavailableRemoteListing(string $cleanId, string $errorMessage, string $logMessage): array
-    {
+    private function handleUnavailableRemoteListing(
+        string $cleanId,
+        string $errorMessage,
+        string $logMessage,
+        string $trigger = 'webhook',
+    ): array {
         $existing = Product::query()->where('mercadolibre_id', $cleanId)->first();
         if ($existing) {
             $existing->update([
@@ -274,6 +300,15 @@ class MercadoLibreCatalogSyncService
             ]);
             $this->stockService->setStock($existing, 0);
             app(CatalogService::class)->clearFilterOptionsCache();
+
+            app(MercadoLibreSyncEventService::class)->record(
+                $existing->id,
+                $cleanId,
+                MercadoLibreSyncEventService::DIRECTION_ML_TO_WEB,
+                $trigger,
+                'closed',
+                $errorMessage
+            );
         }
 
         Log::info($logMessage, [
@@ -285,6 +320,128 @@ class MercadoLibreCatalogSyncService
             'product' => $existing?->fresh(),
             'is_new' => false,
             'deleted_remote' => true,
+        ];
+    }
+
+    /**
+     * Concilia publicaciones locales `published` que no aparecieron en la corrida diaria (`active`/`paused`)
+     * para detectar cierres o bajas en Mercado Libre cuyo webhook se hubiera perdido, conservando el historial en web.
+     *
+     * @return array{checked: int, closed: int, updated: int}
+     */
+    public function reconcileMissingPublishedListings(string $runStartedAtIso, int $limit = 500): array
+    {
+        if (! $this->client) {
+            return ['checked' => 0, 'closed' => 0, 'updated' => 0];
+        }
+
+        $report = $this->getDiagnosticReport();
+        if ((int) ($report['resumen']['total_procesados_acumulados'] ?? 0) <= 0) {
+            return ['checked' => 0, 'closed' => 0, 'updated' => 0];
+        }
+
+        $startedAt = Carbon::parse($runStartedAtIso);
+
+        $missingIds = Product::query()
+            ->whereNotNull('mercadolibre_id')
+            ->where('mercadolibre_id', '!=', '')
+            ->where('status', 'published')
+            ->where(function ($q) use ($startedAt) {
+                $q->whereNull('last_synced_at')
+                    ->orWhere('last_synced_at', '<', $startedAt);
+            })
+            ->orderBy('id')
+            ->limit($limit)
+            ->pluck('mercadolibre_id')
+            ->map(fn ($id) => strtoupper(trim((string) $id)))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($missingIds === []) {
+            return ['checked' => 0, 'closed' => 0, 'updated' => 0];
+        }
+
+        $checked = 0;
+        $closed = 0;
+        $updated = 0;
+
+        foreach (array_chunk($missingIds, 20) as $chunk) {
+            $listings = $this->client->fetchListings($chunk);
+            $byId = [];
+
+            foreach ($listings as $entry) {
+                $entryId = strtoupper(trim((string) ($entry['id'] ?? '')));
+                if ($entryId !== '') {
+                    $byId[$entryId] = $entry;
+                }
+            }
+
+            foreach ($chunk as $mlId) {
+                $checked++;
+
+                if (! isset($byId[$mlId])) {
+                    try {
+                        $res = $this->syncSingleItem($mlId);
+                        if (! empty($res['deleted_remote'])) {
+                            $closed++;
+                        } elseif (! empty($res['product'])) {
+                            $updated++;
+                        }
+                    } catch (Throwable $e) {
+                        Log::warning('[MercadoLibreSync] No se pudo conciliar publicación ausente.', [
+                            'mercadolibre_id' => $mlId,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+                    continue;
+                }
+
+                $payload = $byId[$mlId];
+                $remoteStatus = strtolower((string) ($payload['status'] ?? 'active'));
+                $subStatus = array_map('strtolower', (array) ($payload['sub_status'] ?? []));
+                $isClosedOrDeleted = $remoteStatus === 'closed' || in_array('deleted', $subStatus, true);
+
+                if ($isClosedOrDeleted) {
+                    $this->handleUnavailableRemoteListing(
+                        $mlId,
+                        'Publicación finalizada o eliminada en Mercado Libre.',
+                        '[MercadoLibreSync] Publicación cerrada/eliminada detectada en conciliación nocturna; archivada en web.',
+                        'cron'
+                    );
+                    $closed++;
+                    continue;
+                }
+
+                $mapped = $this->mapper->map($payload);
+                $persisted = $this->persistMappedPayload($payload, $mapped);
+                app(MercadoLibreSyncEventService::class)->record(
+                    $persisted['product']->id,
+                    $mlId,
+                    MercadoLibreSyncEventService::DIRECTION_ML_TO_WEB,
+                    'cron',
+                    $remoteStatus === 'paused' ? 'paused' : 'updated',
+                    "Conciliado en barrido nocturno (estatus ML: {$remoteStatus}, stock: {$mapped['target_stock']})."
+                );
+                $updated++;
+            }
+        }
+
+        if ($closed > 0 || $updated > 0) {
+            app(CatalogService::class)->clearFilterOptionsCache();
+        }
+
+        Log::info('[MercadoLibreSync] Conciliación de publicaciones ausentes completada.', [
+            'checked' => $checked,
+            'closed' => $closed,
+            'updated' => $updated,
+        ]);
+
+        return [
+            'checked' => $checked,
+            'closed' => $closed,
+            'updated' => $updated,
         ];
     }
 
@@ -409,6 +566,14 @@ class MercadoLibreCatalogSyncService
 
                 if ($result['is_new']) {
                     $createdCount++;
+                    app(MercadoLibreSyncEventService::class)->record(
+                        $result['product']->id,
+                        $result['product']->mercadolibre_id,
+                        MercadoLibreSyncEventService::DIRECTION_ML_TO_WEB,
+                        'cron',
+                        'created',
+                        'Importado desde Mercado Libre (estatus: ' . ($payload['status'] ?? 'active') . ').'
+                    );
                 } else {
                     $updatedCount++;
                 }
@@ -485,7 +650,17 @@ class MercadoLibreCatalogSyncService
             $previousReport = json_decode(File::get($reportPath), true) ?? [];
         }
 
-        $isInitial = empty($options['scroll_id']) && (empty($options['offset']) || (int) $options['offset'] === 0);
+        $defaultIsInitial = empty($options['scroll_id']) && (empty($options['offset']) || (int) $options['offset'] === 0);
+        $isInitial = array_key_exists('reset_report', $options)
+            ? (bool) $options['reset_report']
+            : $defaultIsInitial;
+        $isStatusTransition = (bool) ($options['is_status_transition'] ?? false);
+
+        $previousDetected = (int) ($previousReport['resumen']['total_publicaciones_detectadas'] ?? 0);
+        $currentRemote = (int) ($batchResult['total_remote'] ?? 0);
+        $totalDetected = $isInitial
+            ? $currentRemote
+            : ($isStatusTransition ? ($previousDetected + $currentRemote) : max($previousDetected, $currentRemote));
 
         $totalProcessedSoFar = $isInitial
             ? ($batchResult['processed_count'] ?? 0)
@@ -513,7 +688,7 @@ class MercadoLibreCatalogSyncService
             'estado_general' => empty($accumulatedErrors) ? 'EXITOSO' : ((($batchResult['processed_count'] ?? 0) === 0) ? 'ERROR' : 'ADVERTENCIAS'),
             'modo_ejecucion' => $options['mode'] ?? 'lotes_web',
             'resumen' => [
-                'total_publicaciones_detectadas' => $batchResult['total_remote'] ?? 0,
+                'total_publicaciones_detectadas' => $totalDetected,
                 'total_procesados_acumulados' => $totalProcessedSoFar,
                 'nuevos_creados_acumulados' => $totalCreatedSoFar,
                 'actualizados_acumulados' => $totalUpdatedSoFar,

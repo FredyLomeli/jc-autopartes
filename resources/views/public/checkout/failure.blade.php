@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $orderNumber = $order?->order_number ?? 'Pendiente';
     $whatsappText = "Hola JC Autopartes, tuve problemas para pagar mi pedido web {$orderNumber}. ¿Podrían ayudarme a completarlo?";
 @endphp

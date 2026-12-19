@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $categoryCards = $categories ?? [
         ['slug' => 'Motores', 'name' => 'Motores Completos y 3/4', 'warranty' => 'Garantía por escrito', 'desc' => 'Motores verificados en compresión y funcionamiento listos para instalar.'],
         ['slug' => 'Transmisiones', 'name' => 'Transmisiones Automáticas y Estándar', 'warranty' => 'Garantía por escrito', 'desc' => 'Cajas de velocidades automáticas, CVT y manuales revisadas.'],

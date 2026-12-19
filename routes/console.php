@@ -3,6 +3,7 @@
 use App\Jobs\SyncMercadoLibreIncrementalJob;
 use App\Jobs\SyncMercadoLibreOrdersJob;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
+use App\Services\MercadoLibre\MercadoLibreSyncEventService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -47,5 +48,12 @@ Schedule::job(new SyncMercadoLibreIncrementalJob(
     ->withoutOverlapping();
 
 Schedule::job(new SyncMercadoLibreOrdersJob(maxPages: 4, limit: 50))
-    ->hourly()
+    ->hourlyAt(7)
     ->withoutOverlapping();
+
+Schedule::call(static function () {
+    app(MercadoLibreSyncEventService::class)->pruneOld(90);
+})
+    ->name('mercadolibre-prune-sync-events')
+    ->dailyAt('03:30')
+    ->timezone('America/Mexico_City');

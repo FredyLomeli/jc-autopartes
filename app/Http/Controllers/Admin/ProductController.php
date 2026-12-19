@@ -213,6 +213,18 @@ class ProductController extends Controller
         );
     }
 
+    public function closeMercadoLibre(Product $product, MercadoLibreProductPushService $pushService): RedirectResponse
+    {
+        if (empty($product->mercadolibre_id)) {
+            return back()->with('error', 'Este artículo no tiene una publicación de Mercado Libre vinculada.');
+        }
+
+        $result = $this->adminProductService->closeMercadoLibre($product, $pushService);
+        $flashType = ($result['status'] ?? '') === 'error' ? 'error' : 'success';
+
+        return back()->with($flashType, $result['message']);
+    }
+
     public function destroy(Product $product): RedirectResponse
     {
         if (! empty($product->mercadolibre_id)) {

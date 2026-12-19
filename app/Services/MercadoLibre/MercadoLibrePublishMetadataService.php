@@ -132,7 +132,9 @@ class MercadoLibrePublishMetadataService
                     continue;
                 }
 
-                $isRequired = ! empty($tags['required']) || ! empty($tags['catalog_required']);
+                $isRequired = ! empty($tags['required'])
+                    || ! empty($tags['catalog_required'])
+                    || ! empty($tags['conditional_required']);
                 if (! $isRequired) {
                     continue;
                 }
@@ -148,11 +150,18 @@ class MercadoLibrePublishMetadataService
                     ];
                 }
 
+                $isFixed = ! empty($tags['fixed']);
+                $autoDefault = ($isFixed && count($values) === 1)
+                    ? $values[0]['name']
+                    : null;
+
                 $required[] = [
                     'id' => $id,
                     'name' => (string) ($attr['name'] ?? $id),
                     'value_type' => (string) ($attr['value_type'] ?? 'string'),
                     'required' => true,
+                    'fixed' => $isFixed,
+                    'auto_default' => $autoDefault,
                     'linked_field' => $id === 'PART_NUMBER' ? 'part_number' : null,
                     'hint' => ! empty($attr['hint']) ? (string) $attr['hint'] : null,
                     'values' => array_slice($values, 0, 100),

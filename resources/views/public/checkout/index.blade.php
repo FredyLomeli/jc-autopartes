@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $settings = $companySettings ?? [];
     $items = $cart['items'] ?? [];
     $totalFormatted = $cart['formattedTotal'] ?? $cart['formattedSubtotal'];

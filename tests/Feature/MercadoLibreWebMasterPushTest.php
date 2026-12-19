@@ -827,4 +827,191 @@ class MercadoLibreWebMasterPushTest extends TestCase
         $this->assertSame('unlinked', $product->fresh()->mercadolibre_sync_status);
         Http::assertNothingSent();
     }
+
+    public function test_close_in_mercadolibre_archives_product_and_blocks_subsequent_auto_push(): void
+    {
+        $this->connectMeli();
+        $admin = User::factory()->create();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM555666777',
+            'mercadolibre_permalink' => 'https://articulo.mercadolibre.com.mx/MLM-555666777-faro.html',
+            'title' => 'Faro Ford Focus 2016',
+            'slug' => 'faro-focus-2016-close',
+            'sku' => 'FOFOC16-FAR',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'Ford',
+            'vehicle_model' => 'Focus',
+            'year_start' => 2016,
+            'year_end' => 2018,
+            'condition' => 'A',
+            'price' => 2100.00,
+            'stock' => 2,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM555666777' => Http::sequence()
+                ->push(['id' => 'MLM555666777', 'status' => 'active'], 200)
+                ->push(['id' => 'MLM555666777', 'status' => 'closed'], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.products.close-meli', $product))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $product->refresh();
+        $this->assertSame('draft', $product->status);
+        $this->assertSame(0, $product->stock);
+        $this->assertSame('closed', $product->mercadolibre_sync_status);
+        $this->assertSame('MLM555666777', $product->mercadolibre_id);
+
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && str_contains($request->url(), '/items/MLM555666777')
+            && ($request['status'] ?? null) === 'closed');
+
+        // Editar el registro archivado localmente no debe intentar empujar cambios a ML
+        Http::fake();
+        $this->actingAs($admin)
+            ->put(route('admin.products.update', $product), [
+                'sku' => 'FOFOC16-FAR',
+                'title' => 'Faro Ford Focus 2016 (Historial)',
+                'category' => 'Iluminación',
+                'vehicle_brand' => 'Ford',
+                'vehicle_model' => 'Focus',
+                'year_start' => 2016,
+                'year_end' => 2018,
+                'condition' => 'A',
+                'price' => 2100.00,
+                'stock' => 0,
+                'status' => 'draft',
+                'photo_urls' => ['https://example.com/faro.jpg'],
+            ])
+            ->assertRedirect(route('admin.products.index'));
+
+        Http::assertNothingSent();
+    }
+
+    public function test_publish_new_product_autofills_fixed_single_value_and_retries_with_empty_gtin_reason(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'title' => 'Faro Derecho Nissan Sentra 2019',
+            'slug' => 'faro-sentra-2019-gtin',
+            'sku' => 'NISEN19-FAR',
+            'part_number' => '26010-3YU0A',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Sentra',
+            'year_start' => 2019,
+            'year_end' => 2019,
+            'condition' => 'A',
+            'price' => 2400.00,
+            'stock' => 1,
+            'status' => 'published',
+            'mercadolibre_category_id' => 'MLM158318',
+        ]);
+
+        $product->photos()->create([
+            'path' => 'https://example.com/faro-sentra.jpg',
+            'alt_text' => 'Faro',
+            'sort_order' => 1,
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/users/me' => Http::response(['id' => 99887766, 'tags' => ['user_product_seller']], 200),
+            'https://api.mercadolibre.com/categories/MLM158318/attributes' => Http::response([
+                [
+                    'id' => 'VEHICLE_TYPE',
+                    'name' => 'Tipo de vehículo',
+                    'tags' => ['required' => true, 'fixed' => true],
+                    'value_type' => 'list',
+                    'values' => [['id' => '11377043', 'name' => 'Carro/Camioneta']],
+                ],
+            ], 200),
+            'https://api.mercadolibre.com/items' => Http::sequence()
+                ->push(['message' => 'Validation error', 'cause' => [['type' => 'error', 'message' => 'The attribute EMPTY_GTIN_REASON is required']]], 400)
+                ->push(['id' => 'MLM90909090', 'permalink' => 'https://articulo.mercadolibre.com.mx/MLM-90909090'], 201),
+            'https://api.mercadolibre.com/items/MLM90909090/description' => Http::response(['plain_text' => 'ok'], 201),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->publishNewProduct($product->fresh('photos'));
+
+        $this->assertSame('synced', $result['status']);
+        $this->assertSame('MLM90909090', $product->fresh()->mercadolibre_id);
+
+        Http::assertSent(function ($request) {
+            if ($request->method() !== 'POST' || ! str_ends_with($request->url(), '/items')) {
+                return false;
+            }
+            $attrs = collect($request['attributes'] ?? [])->keyBy('id');
+
+            return ($attrs['VEHICLE_TYPE']['value_name'] ?? null) === 'Carro/Camioneta'
+                && ($attrs['EMPTY_GTIN_REASON']['value_name'] ?? null) === 'El producto no tiene código registrado';
+        });
+
+        $this->assertDatabaseHas('mercadolibre_sync_events', [
+            'product_id' => $product->id,
+            'mercadolibre_id' => 'MLM90909090',
+            'direction' => 'web_to_ml',
+            'event' => 'created',
+        ]);
+
+        $admin = User::factory()->create();
+        $this->actingAs($admin)
+            ->get(route('admin.products.edit', $product))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/Products/Form')
+                ->has('product.ml_sync_events', 1)
+                ->where('product.ml_sync_events.0.event', 'created')
+                ->where('product.ml_sync_events.0.direction_label', 'Web → ML')
+            );
+    }
+
+    public function test_sync_events_prune_old_removes_entries_older_than_ninety_days(): void
+    {
+        $product = Product::query()->create([
+            'title' => 'Pieza Bitácora Retención',
+            'slug' => 'pieza-bitacora-retencion',
+            'sku' => 'BIT-90D',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Versa',
+            'year_start' => 2020,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 500,
+            'stock' => 1,
+            'status' => 'draft',
+        ]);
+
+        \App\Models\MercadoLibreSyncEvent::query()->create([
+            'product_id' => $product->id,
+            'mercadolibre_id' => 'MLM111',
+            'direction' => 'ml_to_web',
+            'trigger' => 'webhook',
+            'event' => 'updated',
+            'summary' => 'Evento viejo (>90d)',
+            'created_at' => now()->subDays(95),
+        ]);
+
+        \App\Models\MercadoLibreSyncEvent::query()->create([
+            'product_id' => $product->id,
+            'mercadolibre_id' => 'MLM111',
+            'direction' => 'web_to_ml',
+            'trigger' => 'manual',
+            'event' => 'updated',
+            'summary' => 'Evento reciente',
+            'created_at' => now()->subDays(2),
+        ]);
+
+        $deleted = app(\App\Services\MercadoLibre\MercadoLibreSyncEventService::class)->pruneOld(90);
+
+        $this->assertSame(1, $deleted);
+        $this->assertDatabaseCount('mercadolibre_sync_events', 1);
+        $this->assertDatabaseHas('mercadolibre_sync_events', ['summary' => 'Evento reciente']);
+    }
 }

@@ -8,9 +8,11 @@ use App\Exceptions\MercadoLibreRateLimitException;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\MercadoLibre\MercadoLibreOrdersSyncService;
+use DateTimeInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
@@ -23,9 +25,22 @@ class ProcessMercadoLibreWebhookJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 3;
+    public int $tries = 5;
 
     public int $timeout = 45;
+
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addMinutes(20);
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function backoff(): array
+    {
+        return [15, 45, 120, 300];
+    }
 
     public function __construct(
         public string $topic,
@@ -112,6 +127,17 @@ class ProcessMercadoLibreWebhookJob implements ShouldQueue
             $this->release($e->retryAfterSeconds);
 
             return;
+        } catch (ConnectionException $e) {
+            $logMethod = $this->attempts() < $this->tries ? 'warning' : 'error';
+            Log::{$logMethod}('[MLWebhookJob] Error de red al procesar webhook de Mercado Libre.', [
+                'topic' => $topic,
+                'resource' => $this->resource,
+                'attempt' => $this->attempts(),
+                'max_tries' => $this->tries,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw $e;
         } catch (Throwable $e) {
             Log::error('[MLWebhookJob] Error al procesar webhook de Mercado Libre.', [
                 'topic' => $topic,

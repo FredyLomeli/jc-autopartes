@@ -1,5 +1,5 @@
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $pageTitle = isset($title) ? "{$title} | " . ($companySettings['company_name'] ?? $business['name']) : ($companySettings['company_name'] ?? $business['name']) . " — " . ($companySettings['company_slogan'] ?? $business['tagline']);
     $pageDescription = $metaDescription ?? 'Refacciones y autopartes usadas originales en Tepatitlán, Jalisco. Motores, transmisiones, colisión, suspensión y partes eléctricas con garantía oficial por escrito y envíos a todo México.';
     $pageCanonical = $canonicalUrl ?? url()->current();

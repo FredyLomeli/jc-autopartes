@@ -483,7 +483,7 @@ class CatalogService
                 'itemCondition' => 'https://schema.org/UsedCondition',
                 'seller' => [
                     '@type' => 'AutoPartsStore',
-                    'name' => config('business.name', 'JC Autopartes'),
+                    'name' => app(CompanySettingService::class)->getBusinessProfile()['name'],
                 ],
             ],
         ];

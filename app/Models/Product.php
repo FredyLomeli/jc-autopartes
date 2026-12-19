@@ -93,6 +93,11 @@ class Product extends Model
         return $this->hasOne(ProductPhoto::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    public function mercadolibreSyncEvents(): HasMany
+    {
+        return $this->hasMany(MercadoLibreSyncEvent::class)->orderByDesc('created_at')->orderByDesc('id');
+    }
+
     public function scopePublished(Builder $query): Builder
     {
         return $query->where('status', 'published');

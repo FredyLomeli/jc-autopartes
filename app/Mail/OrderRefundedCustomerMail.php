@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Models\Order;
 use App\Models\OrderRefund;
+use App\Services\CompanySettingService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
@@ -22,14 +23,14 @@ class OrderRefundedCustomerMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $businessName = (string) config('business.name', 'JC Autopartes');
+        $business = app(CompanySettingService::class)->getBusinessProfile();
+        $businessName = (string) ($business['name'] ?? 'JC Autopartes');
+        $businessEmail = (string) ($business['email'] ?? 'jcautopartes.mx@gmail.com');
         $kind = $this->refund->is_partial ? 'Reembolso Parcial' : 'Reembolso Procesado';
 
         return new Envelope(
             subject: "{$kind} — Orden {$this->order->order_number} en {$businessName}",
-            replyTo: [
-                new Address((string) config('business.email', 'jcautopartes.mx@gmail.com'), $businessName),
-            ]
+            replyTo: $businessEmail !== '' ? [new Address($businessEmail, $businessName)] : []
         );
     }
 
@@ -40,7 +41,7 @@ class OrderRefundedCustomerMail extends Mailable
             with: [
                 'order' => $this->order,
                 'refund' => $this->refund,
-                'business' => config('business'),
+                'business' => app(CompanySettingService::class)->getBusinessProfile(),
             ]
         );
     }

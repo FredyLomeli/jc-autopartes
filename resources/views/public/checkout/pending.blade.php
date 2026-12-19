@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $whatsappText = "Hola JC Autopartes, realicé mi orden web con folio {$order->order_number} en modalidad de pago pendiente (OXXO/SPEI). Adjunto mi comprobante.";
 @endphp
 

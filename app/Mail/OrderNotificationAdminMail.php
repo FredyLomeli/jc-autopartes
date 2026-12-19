@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Order;
+use App\Services\CompanySettingService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
@@ -39,7 +40,7 @@ class OrderNotificationAdminMail extends Mailable
             view: 'emails.orders.admin_notification',
             with: [
                 'order' => $this->order,
-                'business' => config('business'),
+                'business' => app(CompanySettingService::class)->getBusinessProfile(),
             ]
         );
     }

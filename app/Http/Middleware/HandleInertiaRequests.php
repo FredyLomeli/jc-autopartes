@@ -53,21 +53,32 @@ class HandleInertiaRequests extends Middleware
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
             ],
-            'business' => [
-                'name' => config('business.name', 'JC Autopartes'),
-                'city' => config('business.city', 'Tepatitlán de Morelos, Jalisco'),
-                'whatsapp_display' => config('business.whatsapp_display', '33 3166 5290'),
-                'whatsapp_is_simulated' => $this->resolveWhatsAppSimulatedFlag(),
-            ],
+            'business' => $this->resolveBusinessSharedProps(),
         ];
     }
 
-    private function resolveWhatsAppSimulatedFlag(): bool
+    /**
+     * @return array{name: string, city: string, whatsapp_display: string, whatsapp_is_simulated: bool}
+     */
+    private function resolveBusinessSharedProps(): array
     {
         try {
-            return app(CompanySettingService::class)->getWhatsAppConfig()['is_simulated'];
+            $settingService = app(CompanySettingService::class);
+            $profile = $settingService->getBusinessProfile();
+
+            return [
+                'name' => (string) ($profile['name'] ?? 'JC Autopartes'),
+                'city' => (string) ($profile['city'] ?? 'Tepatitlán de Morelos, Jalisco'),
+                'whatsapp_display' => (string) ($profile['whatsapp_display'] ?? '378 145 5737'),
+                'whatsapp_is_simulated' => $settingService->getWhatsAppConfig()['is_simulated'],
+            ];
         } catch (\Throwable) {
-            return true;
+            return [
+                'name' => (string) config('business.name', 'JC Autopartes'),
+                'city' => (string) config('business.city', 'Tepatitlán de Morelos, Jalisco'),
+                'whatsapp_display' => (string) config('business.whatsapp_display', '378 145 5737'),
+                'whatsapp_is_simulated' => true,
+            ];
         }
     }
 }

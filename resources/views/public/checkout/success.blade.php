@@ -1,6 +1,6 @@
 @php
     $isCashPending = $order->isCashOnPickup() && ! $order->isPaid();
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $items = $order->items;
     $whatsappText = $isCashPending
         ? "Hola JC Autopartes, acabo de apartar mi pedido web {$order->order_number} para pagar en efectivo al recoger en tienda a nombre de {$order->customer_name}."

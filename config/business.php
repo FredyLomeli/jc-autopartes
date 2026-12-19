@@ -10,19 +10,19 @@ return [
 
     'name' => 'JC Autopartes',
     'tagline' => 'Refacciones y Autopartes Originales Usadas con Garantía Escrita',
-    'address' => 'Blvd. Lic. Anacleto González Flores Sur #2090, C.P. 47600, Tepatitlán de Morelos, Jal.',
+    'address' => 'Bertha Padilla Gutierrez #2020, Col. Los Adobes, C.P. 47656, Tepatitlán de Morelos, Jalisco',
     'city' => 'Tepatitlán de Morelos, Jalisco',
-    'postal_code' => '47600',
+    'postal_code' => '47656',
 
-    'whatsapp_display' => '33 3166 5290',
-    'whatsapp_number' => '523331665290',
+    'whatsapp_display' => '378 145 5737',
+    'whatsapp_number' => '523781455737',
     'phone_display' => '378 688 2205',
     'phone_link' => '+523786882205',
     'email' => 'jcautopartes.mx@gmail.com',
 
     'hours' => [
-        'weekdays' => 'Lunes a Viernes: 9:00 AM – 6:30 PM',
-        'saturday' => 'Sábados: 9:00 AM – 2:30 PM',
+        'weekdays' => 'Lunes a Viernes: 8:30 am - 5:30 pm',
+        'saturday' => 'Sábados: 8:30 am - 1:30 pm',
         'sunday' => 'Domingos: Cerrado',
     ],
 

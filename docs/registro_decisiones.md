@@ -6,6 +6,35 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-19 00:48` — Implementación Fase 3 del Plan de Mejora ML: Bitácora Histórica Colapsable (`mercadolibre_sync_events`)
+- **Contexto:** Para cerrar el plan de mejora de sincronización Web ↔ Mercado Libre sin saturar visualmente la ficha de producto, se implementó la bitácora histórica colapsable por artículo (`B6`).
+- **Cambios principales:**
+  - Migración `2026_12_19_000001_create_mercadolibre_sync_events_table`, modelo `MercadoLibreSyncEvent`, relación en `Product` y servicio `MercadoLibreSyncEventService` (`record`, `getRecentForProduct`, `pruneOld`).
+  - Instrumentación en `MercadoLibreProductPushService`, `SyncProductStockToMercadoLibreJob`, `MercadoLibreCatalogSyncService` y `AdminProductService::unlinkMercadoLibre()`, más purga diaria automática (`> 90 días`) a las `03:30 AM` MX en `routes/console.php`.
+  - Sección colapsable `<details>` cerrada por defecto en `Form.vue` con los últimos 10 eventos (dirección, evento, origen y fecha/hora México).
+
+---
+
+### `2026-12-18 18:10` — Implementación Fases 1 y 2 del Plan de Mejora de Sincronización ML (`B1`–`B5`)
+- **Contexto:** Al avanzar en las mejoras del flujo Web ↔ Mercado Libre documentadas en [analisis_y_plan_mejora_sincronizacion_ml.md](analisis_y_plan_mejora_sincronizacion_ml.md), se implementaron las Fases 1 y 2 completas.
+- **Cambios principales:**
+  - `ProcessMercadoLibreWebhookJob`: `$tries = 5`, `backoff()` `[15, 45, 120, 300]`, `retryUntil()` 20 min y log `warning` para `ConnectionException` transitorios.
+  - `SyncMercadoLibreIncrementalJob` + `MercadoLibreCatalogSyncService`: acumulado continuo `active + paused` (`reset_report` / `is_status_transition`) y `reconcileMissingPublishedListings()` al cierre de la corrida nocturna para archivar (`draft`, stock `0`) publicaciones cerradas o eliminadas en ML cuyo webhook se hubiera perdido.
+  - `MercadoLibreProductPushService::closeListing()`, `AdminProductService::closeMercadoLibre()`, `ProductController::closeMercadoLibre()` (`POST /admin/articulos/{product}/finalizar-ml`) y botón **"Finalizar en ML y archivar"** en `Form.vue` (con bloqueo de auto-empuje cuando `mercadolibre_sync_status = 'closed'`).
+  - `MercadoLibrePublishMetadataService::getRequiredAttributes()` (`conditional_required`, `fixed` + `auto_default`) y fallback automático `EMPTY_GTIN_REASON` en `MercadoLibreProductPushService::createListingWithUserProductFallback()`.
+- **Validación:** `npm run build` (`built in 8.41s`) y PHPUnit (`MercadoLibreBidirectionalSyncTest`: 11/11, `MercadoLibreWebMasterPushTest`: 16/16, `ProductDimensionsAuditTest`: 5/5).
+
+---
+
+### `2026-12-18 18:00` — Auditoría de Sincronización ML, Medidas a 3 Decimales, Datos Dinámicos y Plan de Mejora
+- **Contexto:** Tras revisar discrepancias reportadas con el cliente en medidas (`BMX319-335` / `MLM2410279369`), datos de contacto en correos (`33 3166 5290`), la conciliación nocturna de las `02:00 AM` MX y los webhooks en tiempo real, se realizaron ajustes inmediatos y se documentó el plan de mejora para consolidar la web como sistema maestro.
+- **Cambios técnicos aplicados:**
+  - **Precisión de peso a 3 decimales (`gramos exactos`):** migración `2026_12_17_000002_increase_weight_kg_precision_on_products_table` (`decimal(8,3)`), actualización de `Product`, `MercadoLibreProductMapper`, `ProductDimensionsAuditService`, `ProductDimensionsAuditController`, `AdminProductService`, `DimensionsAudit.vue` y `Form.vue` (`step="0.001"`, etiqueta `Largo / Prof. (cm)` y limpieza de `dimensions_source_incomplete` al guardar), más backfill de `2,296` productos desde `marketplace_raw_items`.
+  - **Datos comerciales dinámicos desde BD:** nuevo método `CompanySettingService::getBusinessProfile()` consumido por los 4 `Mailable`, `OrderService`, `CatalogService`, `HandleInertiaRequests`, `AppServiceProvider` y todas las vistas públicas/correos, eliminando valores fijos antiguos (`33 3166 5290`, dirección previa) de `config/business.php` y vistas.
+- **Documento y plan generado:** [analisis_y_plan_mejora_sincronizacion_ml.md](analisis_y_plan_mejora_sincronizacion_ml.md) con análisis de la corrida `02:00 AM` MX (`206` lotes, `10,128` piezas, `13` pausadas históricas nuevas) y plan priorizado en 3 fases (reconciliación de cierres/ausentes, `backoff` en webhooks, fix de acumulado en `mercadolibre_sync_report.json`, cierre explícito Web → ML con historial, refuerzo de `EMPTY_GTIN_REASON` / `body.required_fields` y bitácora `mercadolibre_sync_events`).
+
+---
+
 ### `2026-12-18 16:29` — Avance Bloque F (Slice 3): Meta WhatsApp Cloud API, Webhooks, Pestaña WhatsApp y CRM, y Auto-respuesta Fuera de Horario
 - **Contexto:** Se implementó la integración oficial con Meta WhatsApp Cloud API junto con el horario laboral configurable, dejando todo operativo en modo simulado mientras se generan las credenciales de prueba en la app Meta `jc-autopartes` (`1170687595677475`) desde PC.
 - **Cambios principales:**

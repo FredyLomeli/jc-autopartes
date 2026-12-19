@@ -43,6 +43,7 @@ const props = defineProps({
 });
 
 const isEdit = props.mode === 'edit' && props.product !== null;
+const mlSyncEvents = computed(() => (Array.isArray(props.product?.ml_sync_events) ? props.product.ml_sync_events : []));
 const hasPersistedMlId = computed(() => isEdit && Boolean(props.product?.mercadolibre_id));
 
 onBeforeUnmount(() => {
@@ -193,7 +194,13 @@ const fetchMlCategoryAttributes = async (categoryId) => {
             mlAttributesError.value = data.message || 'No se pudieron obtener los atributos de esa categoría.';
             return;
         }
-        mlRequiredAttributes.value = Array.isArray(data.attributes) ? data.attributes : [];
+        const attrs = Array.isArray(data.attributes) ? data.attributes : [];
+        mlRequiredAttributes.value = attrs;
+        for (const attr of attrs) {
+            if (attr.auto_default && !form.mercadolibre_publish_attributes[attr.id]) {
+                form.mercadolibre_publish_attributes[attr.id] = attr.auto_default;
+            }
+        }
     } catch {
         mlAttributesError.value = 'Error de red al consultar los atributos de la categoría en ML.';
     } finally {
@@ -247,6 +254,7 @@ const calculateWebPriceFromMl = () => {
 };
 
 const unlinkingFromMl = ref(false);
+const closingFromMl = ref(false);
 
 const unlinkFromMercadoLibre = async () => {
     if (!isEdit || !props.product?.id || unlinkingFromMl.value) return;
@@ -269,6 +277,31 @@ const unlinkFromMercadoLibre = async () => {
         },
         onFinish: () => {
             unlinkingFromMl.value = false;
+        },
+    });
+};
+
+const closeInMercadoLibre = async () => {
+    if (!isEdit || !props.product?.id || closingFromMl.value) return;
+
+    const ok = await confirmDialog({
+        title: 'Finalizar en Mercado Libre y archivar',
+        message: `¿Finalizar "${props.product.title}" (${form.mercadolibre_id}) en Mercado Libre? La publicación se cerrará en ML y el producto pasará a Borrador con stock 0 en la web conservando su historial.`,
+        confirmText: 'Sí, finalizar y archivar',
+        variant: 'danger',
+    });
+
+    if (!ok) return;
+
+    closingFromMl.value = true;
+    router.post(route('admin.products.close-meli', props.product.id), {}, {
+        preserveScroll: true,
+        onSuccess: () => {
+            form.status = 'draft';
+            form.stock = 0;
+        },
+        onFinish: () => {
+            closingFromMl.value = false;
         },
     });
 };
@@ -825,6 +858,7 @@ const submit = () => {
                                         'bg-emerald-100 text-emerald-800': product.mercadolibre_sync_status === 'synced',
                                         'bg-amber-100 text-amber-900': product.mercadolibre_sync_status === 'partial' || product.mercadolibre_sync_status === 'pending',
                                         'bg-rose-100 text-rose-800': product.mercadolibre_sync_status === 'error',
+                                        'bg-gray-200 text-gray-800': product.mercadolibre_sync_status === 'closed',
                                     }"
                                     class="inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase"
                                 >
@@ -835,14 +869,20 @@ const submit = () => {
                                                 ? 'Actualizado parcial en ML'
                                                 : product.mercadolibre_sync_status === 'pending'
                                                     ? 'Pendiente en cola ML'
-                                                    : 'Error al enviar a ML'
+                                                    : product.mercadolibre_sync_status === 'closed'
+                                                        ? 'Finalizado en ML (Archivado)'
+                                                        : 'Error al enviar a ML'
                                     }}
                                 </span>
-                                <p v-if="product.mercadolibre_sync_error" class="text-[11px] text-rose-700 mt-1">
+                                <p
+                                    v-if="product.mercadolibre_sync_error"
+                                    :class="product.mercadolibre_sync_status === 'closed' ? 'text-gray-700' : 'text-rose-700'"
+                                    class="text-[11px] mt-1"
+                                >
                                     {{ product.mercadolibre_sync_error }}
                                 </p>
                             </div>
-                            <div class="flex flex-wrap items-center gap-3 pt-1">
+                            <div class="flex flex-wrap items-center gap-2.5 pt-1">
                                 <a
                                     v-if="form.mercadolibre_permalink"
                                     :href="form.mercadolibre_permalink"
@@ -853,6 +893,15 @@ const submit = () => {
                                     <span>Ver publicación en ML</span>
                                     <span>↗</span>
                                 </a>
+                                <button
+                                    v-if="isEdit && product?.mercadolibre_sync_status !== 'closed'"
+                                    type="button"
+                                    :disabled="closingFromMl"
+                                    @click="closeInMercadoLibre"
+                                    class="px-2.5 py-1 rounded border border-amber-300 bg-white hover:bg-amber-50 disabled:opacity-50 text-amber-900 font-bold text-[11px] transition-colors"
+                                >
+                                    {{ closingFromMl ? 'Finalizando...' : 'Finalizar en ML y archivar' }}
+                                </button>
                                 <button
                                     v-if="isEdit"
                                     type="button"
@@ -1082,6 +1131,59 @@ const submit = () => {
                                         class="w-full rounded-base border border-border bg-surface px-3.5 py-2 text-sm text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                                     />
                                     <InputError class="mt-1" :message="form.errors.mercadolibre_permalink" />
+                                </div>
+                            </div>
+                        </details>
+
+                        <!-- Bitácora histórica colapsable de eventos ML (últimos 10) -->
+                        <details v-if="isEdit" class="pt-2 border-t border-border group">
+                            <summary class="cursor-pointer list-none flex items-center justify-between text-[11px] font-bold uppercase text-gray-600 hover:text-dark select-none">
+                                <span>Bitácora de sincronización ML ({{ mlSyncEvents.length }})</span>
+                                <span class="text-[10px] font-semibold text-gray-400 group-open:hidden">Mostrar ▾</span>
+                                <span class="text-[10px] font-semibold text-gray-400 hidden group-open:inline">Ocultar ▴</span>
+                            </summary>
+
+                            <div class="pt-2.5 space-y-2 max-h-60 overflow-y-auto pr-1">
+                                <p v-if="mlSyncEvents.length === 0" class="text-[11px] text-gray-500 italic">
+                                    Sin eventos de sincronización registrados aún para este artículo.
+                                </p>
+                                <div
+                                    v-for="ev in mlSyncEvents"
+                                    :key="ev.id"
+                                    class="p-2 rounded-base border border-border bg-surface/60 text-[11px] space-y-1"
+                                >
+                                    <div class="flex flex-wrap items-center justify-between gap-1">
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <span
+                                                :class="ev.direction === 'web_to_ml'
+                                                    ? 'bg-blue-100 text-blue-800'
+                                                    : 'bg-yellow-100 text-yellow-900'"
+                                                class="px-1.5 py-0.5 rounded font-bold text-[10px]"
+                                            >
+                                                {{ ev.direction_label }}
+                                            </span>
+                                            <span
+                                                :class="{
+                                                    'bg-rose-100 text-rose-800': ev.event === 'error',
+                                                    'bg-gray-200 text-gray-800': ev.event === 'closed' || ev.event === 'unlinked',
+                                                    'bg-amber-100 text-amber-900': ev.event === 'paused',
+                                                    'bg-emerald-100 text-emerald-800': !['error', 'closed', 'unlinked', 'paused'].includes(ev.event),
+                                                }"
+                                                class="px-1.5 py-0.5 rounded font-bold text-[10px]"
+                                            >
+                                                {{ ev.event_label }}
+                                            </span>
+                                            <span class="text-[10px] text-gray-500 font-medium">
+                                                · {{ ev.trigger_label }}
+                                            </span>
+                                        </div>
+                                        <span class="text-[10px] font-mono text-gray-500">
+                                            {{ ev.created_at }}
+                                        </span>
+                                    </div>
+                                    <p class="text-gray-700 leading-snug break-words">
+                                        {{ ev.summary }}
+                                    </p>
                                 </div>
                             </div>
                         </details>

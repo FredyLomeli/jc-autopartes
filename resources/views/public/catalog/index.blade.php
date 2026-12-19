@@ -5,7 +5,7 @@
 ])
 
 @php
-    $business = config('business');
+    $business = $business ?? app(\App\Services\CompanySettingService::class)->getBusinessProfile();
     $activeFiltersCount = collect($filters ?? [])->except(['sort'])->filter(fn ($v) => $v !== null && $v !== '')->count();
     $initialShownCount = $products->count();
     $batchEndpoint = route('catalog.batch', [], false);

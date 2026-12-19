@@ -60,6 +60,7 @@ class AppServiceProvider extends ServiceProvider
 
             $view->with([
                 'companySettings' => $settingService->getAll(),
+                'business' => $settingService->getBusinessProfile(),
                 'headerSearchCategories' => $filterOptions['categories'] ?? [],
                 'headerSearchBrands' => $filterOptions['brands'] ?? [],
                 'headerSearchYears' => $filterOptions['years'] ?? [],

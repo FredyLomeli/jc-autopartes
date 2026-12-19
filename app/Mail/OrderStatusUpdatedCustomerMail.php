@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Order;
+use App\Services\CompanySettingService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
@@ -20,7 +21,9 @@ class OrderStatusUpdatedCustomerMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $businessName = (string) config('business.name', 'JC Autopartes');
+        $business = app(CompanySettingService::class)->getBusinessProfile();
+        $businessName = (string) ($business['name'] ?? 'JC Autopartes');
+        $businessEmail = (string) ($business['email'] ?? 'jcautopartes.mx@gmail.com');
 
         $subject = match ($this->order->order_status) {
             Order::STATUS_PREPARING => "Tu pedido {$this->order->order_number} ya se está alistando en {$businessName}",
@@ -33,9 +36,7 @@ class OrderStatusUpdatedCustomerMail extends Mailable
 
         return new Envelope(
             subject: $subject,
-            replyTo: [
-                new Address((string) config('business.email', 'jcautopartes.mx@gmail.com'), $businessName),
-            ]
+            replyTo: $businessEmail !== '' ? [new Address($businessEmail, $businessName)] : []
         );
     }
 
@@ -45,7 +46,7 @@ class OrderStatusUpdatedCustomerMail extends Mailable
             view: 'emails.orders.customer_status_updated',
             with: [
                 'order' => $this->order,
-                'business' => config('business'),
+                'business' => app(CompanySettingService::class)->getBusinessProfile(),
             ]
         );
     }
