@@ -295,7 +295,7 @@ class MercadoLibreCatalogSyncService
         if ($existing) {
             $existing->update([
                 'status' => 'draft',
-                'mercadolibre_sync_status' => 'error',
+                'mercadolibre_sync_status' => 'closed',
                 'mercadolibre_sync_error' => $errorMessage,
             ]);
             $this->stockService->setStock($existing, 0);
@@ -863,6 +863,27 @@ class MercadoLibreCatalogSyncService
     }
 
     /**
+     * Protege campos curados localmente en la web (dimensiones bloqueadas, descripción real, destacado y condición)
+     * cuando Mercado Libre no aporta esa información en el payload de `/items`.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function preserveLocalWebFields(Product $product, array $attributes, array $payload): array
+    {
+        $attributes = $this->preserveLockedDimensions($product, $attributes);
+
+        if (empty($payload['description']) && ! empty(trim((string) $product->description))) {
+            unset($attributes['description']);
+        }
+
+        unset($attributes['is_featured'], $attributes['condition']);
+
+        return $attributes;
+    }
+
+    /**
      * Persiste una publicación mapeada en `marketplace_raw_items` y `products` respetando medidas bloqueadas.
      *
      * @param  array<string, mixed>  $payload
@@ -890,7 +911,7 @@ class MercadoLibreCatalogSyncService
             }
         }
 
-        return DB::transaction(function () use ($mapped, $meliId) {
+        return DB::transaction(function () use ($payload, $mapped, $meliId) {
             /** @var Product|null $product */
             $product = Product::query()
                 ->where('mercadolibre_id', $meliId)
@@ -901,7 +922,7 @@ class MercadoLibreCatalogSyncService
             $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id);
 
             if ($product) {
-                $product->update($this->preserveLockedDimensions($product, $attributes));
+                $product->update($this->preserveLocalWebFields($product, $attributes, $payload));
             } else {
                 $product = Product::query()->create($attributes);
                 $isNew = true;

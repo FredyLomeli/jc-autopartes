@@ -157,6 +157,119 @@ const mlRequiredAttributes = ref([]);
 const loadingMlAttributes = ref(false);
 const mlAttributesError = ref('');
 const selectedMlCategoryLabel = ref('');
+const mlUnitParts = ref({});
+const mlClientValidationErrors = ref({});
+const mlCategoryValidationError = ref('');
+const mlSubmitValidationSummary = ref('');
+
+const formatUnitLabel = (unit) => {
+    const clean = String(unit ?? '').trim();
+    if (clean === '"') return 'pulgadas (")';
+    if (clean === 'in') return 'pulgadas (in)';
+    return clean;
+};
+
+const getAttrUnits = (attr) => {
+    if (Array.isArray(attr?.allowed_units) && attr.allowed_units.length > 0) {
+        return attr.allowed_units;
+    }
+    return attr?.default_unit
+        ? [{ id: attr.default_unit, name: attr.default_unit }]
+        : [];
+};
+
+const isNumberUnitAttr = (attr) =>
+    attr?.value_type === 'number_unit' &&
+    (Boolean(attr.default_unit) ||
+        (Array.isArray(attr.allowed_units) && attr.allowed_units.length > 0));
+
+const parseNumberUnitValue = (raw, attr) => {
+    const units = getAttrUnits(attr);
+    const defaultUnit = attr?.default_unit || units[0]?.name || '';
+    const str = String(raw ?? '')
+        .replace(/[“”″]/g, '"')
+        .trim();
+
+    if (!str) {
+        return { number: '', unit: defaultUnit };
+    }
+
+    const match = str.match(/^(-?\d+(?:[.,]\d+)?)\s*(.*)$/);
+    if (!match) {
+        return { number: '', unit: defaultUnit };
+    }
+
+    const number = match[1].replace(',', '.');
+    const rawUnit = match[2].trim();
+    if (!rawUnit) {
+        return { number, unit: defaultUnit };
+    }
+
+    const lowerUnit = rawUnit.toLowerCase();
+    if (
+        ['"', 'pulgadas', 'pulgada', 'in'].includes(lowerUnit) &&
+        units.some((u) => u.name === '"')
+    ) {
+        return { number, unit: '"' };
+    }
+
+    const matchedUnit = units.find(
+        (u) =>
+            String(u.name ?? '').toLowerCase() === lowerUnit ||
+            String(u.id ?? '').toLowerCase() === lowerUnit,
+    );
+
+    return {
+        number,
+        unit: matchedUnit ? matchedUnit.name : defaultUnit,
+    };
+};
+
+const clearMlAttrError = (attrId) => {
+    if (mlClientValidationErrors.value[attrId]) {
+        const next = { ...mlClientValidationErrors.value };
+        delete next[attrId];
+        mlClientValidationErrors.value = next;
+    }
+    if (
+        !mlCategoryValidationError.value &&
+        Object.keys(mlClientValidationErrors.value).length === 0
+    ) {
+        mlSubmitValidationSummary.value = '';
+    }
+};
+
+const syncNumberUnitToForm = (attrId) => {
+    const part = mlUnitParts.value[attrId];
+    if (!part || String(part.number ?? '').trim() === '') {
+        form.mercadolibre_publish_attributes[attrId] = '';
+    } else {
+        const cleanNum = String(part.number).trim().replace(',', '.');
+        const cleanUnit = String(part.unit ?? '').trim();
+        form.mercadolibre_publish_attributes[attrId] = cleanUnit
+            ? `${cleanNum} ${cleanUnit}`
+            : cleanNum;
+    }
+    clearMlAttrError(attrId);
+};
+
+const willPublishToMl = computed(() => {
+    if (hasPersistedMlId.value) return false;
+    if (String(form.mercadolibre_id || '').trim() !== '') return false;
+    if (
+        props.product?.mercadolibre_sync_status === 'unlinked' &&
+        !form.publish_to_ml_paused
+    ) {
+        return false;
+    }
+    if (!props.mercadolibreConnected) return false;
+
+    return (
+        Boolean(form.publish_to_ml_paused) ||
+        (Boolean(props.mlPublishConfig?.auto_publish_new_products) &&
+            form.status === 'published')
+    );
+});
 
 const fetchMlCategories = async () => {
     const query = String(mlCategoryQuery.value || form.title || '').trim();
@@ -181,6 +294,8 @@ const fetchMlCategoryAttributes = async (categoryId) => {
     const cleanId = String(categoryId || '').trim().toUpperCase();
     if (!cleanId) {
         mlRequiredAttributes.value = [];
+        mlUnitParts.value = {};
+        mlClientValidationErrors.value = {};
         return;
     }
     loadingMlAttributes.value = true;
@@ -191,15 +306,36 @@ const fetchMlCategoryAttributes = async (categoryId) => {
         const data = await response.json();
         if (!response.ok || !data.ok) {
             mlRequiredAttributes.value = [];
+            mlUnitParts.value = {};
             mlAttributesError.value = data.message || 'No se pudieron obtener los atributos de esa categoría.';
             return;
         }
         const attrs = Array.isArray(data.attributes) ? data.attributes : [];
-        mlRequiredAttributes.value = attrs;
+        const nextUnitParts = {};
+        const unitIdsToSync = [];
+
         for (const attr of attrs) {
+            if (isNumberUnitAttr(attr)) {
+                const parsed = parseNumberUnitValue(
+                    form.mercadolibre_publish_attributes[attr.id],
+                    attr,
+                );
+                nextUnitParts[attr.id] = parsed;
+                if (parsed.number !== '') {
+                    unitIdsToSync.push(attr.id);
+                }
+            }
             if (attr.auto_default && !form.mercadolibre_publish_attributes[attr.id]) {
                 form.mercadolibre_publish_attributes[attr.id] = attr.auto_default;
             }
+        }
+
+        mlUnitParts.value = nextUnitParts;
+        mlRequiredAttributes.value = attrs;
+        mlClientValidationErrors.value = {};
+
+        for (const attrId of unitIdsToSync) {
+            syncNumberUnitToForm(attrId);
         }
     } catch {
         mlAttributesError.value = 'Error de red al consultar los atributos de la categoría en ML.';
@@ -211,6 +347,8 @@ const fetchMlCategoryAttributes = async (categoryId) => {
 const selectMlCategory = (cat) => {
     form.mercadolibre_category_id = cat.category_id;
     selectedMlCategoryLabel.value = cat.path || cat.category_name || '';
+    mlCategoryValidationError.value = '';
+    mlSubmitValidationSummary.value = '';
     fetchMlCategoryAttributes(cat.category_id);
 };
 
@@ -306,7 +444,82 @@ const closeInMercadoLibre = async () => {
     });
 };
 
+const scrollToMlField = (elementId) => {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (typeof el.focus === 'function') {
+        el.focus({ preventScroll: true });
+    }
+};
+
 const submit = () => {
+    mlClientValidationErrors.value = {};
+    mlCategoryValidationError.value = '';
+    mlSubmitValidationSummary.value = '';
+
+    const rawCategoryId = String(form.mercadolibre_category_id || '').trim();
+    const categoryPattern = /^ML[A-Z]\d+$/i;
+    let firstInvalidId = null;
+
+    if (!hasPersistedMlId.value && rawCategoryId !== '' && !categoryPattern.test(rawCategoryId)) {
+        mlCategoryValidationError.value =
+            'Ingresa un ID de categoría válido de Mercado Libre (ej. MLM22582), no un SKU.';
+        firstInvalidId = 'mercadolibre_category_id';
+    }
+
+    if (willPublishToMl.value) {
+        if (rawCategoryId === '') {
+            mlCategoryValidationError.value =
+                'Selecciona una categoría hoja de Mercado Libre antes de publicar.';
+            firstInvalidId = firstInvalidId || 'mercadolibre_category_id';
+        }
+
+        const attrErrors = {};
+        for (const attr of mlRequiredAttributes.value) {
+            if (attr.linked_field === 'part_number') {
+                if (String(form.part_number || '').trim() === '') {
+                    attrErrors[attr.id] = `Completa «${attr.name}» antes de publicar en Mercado Libre.`;
+                    firstInvalidId = firstInvalidId || `ml_attr_${attr.id}`;
+                }
+                continue;
+            }
+
+            if (isNumberUnitAttr(attr)) {
+                syncNumberUnitToForm(attr.id);
+                const numRaw = String(mlUnitParts.value[attr.id]?.number ?? '').trim();
+                const parsedNum = Number(numRaw.replace(',', '.'));
+                if (numRaw === '' || Number.isNaN(parsedNum)) {
+                    attrErrors[attr.id] = `Ingresa un valor numérico válido para «${attr.name}».`;
+                    firstInvalidId = firstInvalidId || `ml_attr_${attr.id}`;
+                }
+                continue;
+            }
+
+            if (String(form.mercadolibre_publish_attributes[attr.id] ?? '').trim() === '') {
+                attrErrors[attr.id] = `Completa «${attr.name}» antes de publicar en Mercado Libre.`;
+                firstInvalidId = firstInvalidId || `ml_attr_${attr.id}`;
+            }
+        }
+
+        mlClientValidationErrors.value = attrErrors;
+    }
+
+    const totalAttrErrors = Object.keys(mlClientValidationErrors.value).length;
+    if (mlCategoryValidationError.value || totalAttrErrors > 0) {
+        mlSubmitValidationSummary.value =
+            mlCategoryValidationError.value && totalAttrErrors > 0
+                ? 'Revisa la categoría de Mercado Libre y los atributos obligatorios marcados en rojo antes de guardar.'
+                : mlCategoryValidationError.value
+                  ? mlCategoryValidationError.value
+                  : 'Completa los atributos obligatorios de Mercado Libre marcados en rojo antes de guardar.';
+
+        if (firstInvalidId) {
+            scrollToMlField(firstInvalidId);
+        }
+        return;
+    }
+
     if (isEdit) {
         form.post(route('admin.products.update', props.product.id), {
             forceFormData: true,
@@ -1038,6 +1251,7 @@ const submit = () => {
                                         v-model="form.mercadolibre_category_id"
                                         type="text"
                                         placeholder="Ej. MLM100676"
+                                        @input="mlCategoryValidationError = ''; mlSubmitValidationSummary = ''"
                                         class="flex-1 rounded-base border border-border bg-surface px-3 py-1.5 text-xs font-mono uppercase text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                                     />
                                     <button
@@ -1050,6 +1264,9 @@ const submit = () => {
                                         {{ loadingMlAttributes ? '...' : 'Atributos' }}
                                     </button>
                                 </div>
+                                <p v-if="mlCategoryValidationError" class="text-[11px] font-semibold text-rose-700">
+                                    {{ mlCategoryValidationError }}
+                                </p>
                                 <p v-if="selectedMlCategoryLabel" class="text-[11px] text-emerald-700 font-semibold">
                                     Seleccionada: {{ selectedMlCategoryLabel }}
                                 </p>
@@ -1074,12 +1291,43 @@ const submit = () => {
                                         v-model="form.part_number"
                                         type="text"
                                         :placeholder="attr.hint || 'Sincronizado con Número de Parte (P/N)'"
+                                        @input="clearMlAttrError(attr.id)"
                                         class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                                     />
+                                    <div
+                                        v-else-if="isNumberUnitAttr(attr) && mlUnitParts[attr.id]"
+                                        class="flex items-center gap-1.5"
+                                    >
+                                        <input
+                                            :id="`ml_attr_${attr.id}`"
+                                            v-model="mlUnitParts[attr.id].number"
+                                            type="number"
+                                            step="any"
+                                            min="0"
+                                            :placeholder="attr.hint || 'Ej. 18'"
+                                            @input="syncNumberUnitToForm(attr.id)"
+                                            class="flex-1 min-w-0 rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
+                                        />
+                                        <select
+                                            :aria-label="`Unidad de ${attr.name}`"
+                                            v-model="mlUnitParts[attr.id].unit"
+                                            @change="syncNumberUnitToForm(attr.id)"
+                                            class="w-32 shrink-0 rounded-base border border-border bg-surface px-2 py-1.5 text-xs text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
+                                        >
+                                            <option
+                                                v-for="u in getAttrUnits(attr)"
+                                                :key="u.id || u.name"
+                                                :value="u.name"
+                                            >
+                                                {{ formatUnitLabel(u.name) }}
+                                            </option>
+                                        </select>
+                                    </div>
                                     <select
                                         v-else-if="attr.values && attr.values.length > 0"
                                         :id="`ml_attr_${attr.id}`"
                                         v-model="form.mercadolibre_publish_attributes[attr.id]"
+                                        @change="clearMlAttrError(attr.id)"
                                         class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                                     >
                                         <option value="">Selecciona {{ attr.name }}...</option>
@@ -1093,8 +1341,15 @@ const submit = () => {
                                         v-model="form.mercadolibre_publish_attributes[attr.id]"
                                         type="text"
                                         :placeholder="attr.hint || `Ingresa ${attr.name}`"
+                                        @input="clearMlAttrError(attr.id)"
                                         class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                                     />
+                                    <p
+                                        v-if="mlClientValidationErrors[attr.id]"
+                                        class="mt-1 text-[11px] font-semibold text-rose-700"
+                                    >
+                                        {{ mlClientValidationErrors[attr.id] }}
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -1272,6 +1527,12 @@ const submit = () => {
 
                     <!-- Botón de Guardado -->
                     <div class="flex flex-col gap-2">
+                        <div
+                            v-if="mlSubmitValidationSummary"
+                            class="p-3 rounded-base border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-800"
+                        >
+                            {{ mlSubmitValidationSummary }}
+                        </div>
                         <button
                             type="submit"
                             :disabled="form.processing"

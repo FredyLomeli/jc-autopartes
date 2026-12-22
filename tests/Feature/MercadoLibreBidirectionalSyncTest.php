@@ -438,6 +438,7 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
         $localProduct->refresh();
         $this->assertSame('draft', $localProduct->status);
         $this->assertSame(0, $localProduct->stock);
+        $this->assertSame('closed', $localProduct->mercadolibre_sync_status);
 
         $job2 = new ProcessMercadoLibreWebhookJob('items', '/items/MLM9999999999', '99887766');
         $job2->handle(
@@ -618,5 +619,94 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
 
         $this->assertSame(5, $job->tries);
         $this->assertSame([15, 45, 90], $job->backoff());
+    }
+
+    public function test_webhook_marks_closed_listing_as_closed_and_preserves_local_curated_fields_on_update(): void
+    {
+        $this->createConnectedMeliToken();
+
+        $closedProduct = Product::query()->create([
+            'mercadolibre_id' => 'MLM6660001',
+            'title' => 'Faro BMW Serie 3',
+            'slug' => 'faro-bmw-serie-3-closed',
+            'sku' => 'BMSER-CLOSED',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'BMW',
+            'vehicle_model' => 'Serie 3',
+            'year_start' => 2021,
+            'year_end' => 2024,
+            'condition' => 'A',
+            'price' => 9200.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        $customProduct = Product::query()->create([
+            'mercadolibre_id' => 'MLM6660002',
+            'title' => 'Asiento Cruze Piel',
+            'slug' => 'asiento-cruze-piel-local',
+            'sku' => 'CHCRU-ASIENTO',
+            'category' => 'Interior y Seguridad',
+            'vehicle_brand' => 'Chevrolet',
+            'vehicle_model' => 'Cruze',
+            'year_start' => 2011,
+            'year_end' => 2016,
+            'condition' => 'B',
+            'is_featured' => true,
+            'description' => 'Descripción detallada escrita manualmente en el panel web.',
+            'price' => 1550.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM6660001*' => Http::response([
+                'id' => 'MLM6660001',
+                'title' => 'Faro BMW Serie 3',
+                'status' => 'closed',
+                'available_quantity' => 0,
+                'price' => 11933.08,
+                'attributes' => [],
+                'pictures' => [],
+            ], 200),
+            'https://api.mercadolibre.com/items/MLM6660002*' => Http::response([
+                'id' => 'MLM6660002',
+                'title' => 'Asiento Cruze Piel',
+                'status' => 'active',
+                'available_quantity' => 2,
+                'price' => 1999.00,
+                'attributes' => [
+                    ['id' => 'BRAND', 'value_name' => 'Chevrolet'],
+                    ['id' => 'MODEL', 'value_name' => 'Cruze'],
+                    ['id' => 'SELLER_SKU', 'value_name' => 'CHCRU-ASIENTO'],
+                ],
+                'pictures' => [],
+            ], 200),
+        ]);
+
+        (new ProcessMercadoLibreWebhookJob('items', '/items/MLM6660001', '99887766'))->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $closedProduct->refresh();
+        $this->assertSame('closed', $closedProduct->mercadolibre_sync_status);
+        $this->assertSame('draft', $closedProduct->status);
+        $this->assertSame(0, $closedProduct->stock);
+
+        (new ProcessMercadoLibreWebhookJob('items', '/items/MLM6660002', '99887766'))->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $customProduct->refresh();
+        $this->assertSame(2, $customProduct->stock);
+        $this->assertSame('Descripción detallada escrita manualmente en el panel web.', $customProduct->description);
+        $this->assertTrue((bool) $customProduct->is_featured);
+        $this->assertSame('B', $customProduct->condition);
     }
 }

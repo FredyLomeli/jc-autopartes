@@ -102,7 +102,7 @@ class MercadoLibrePublishMetadataService
     /**
      * Obtiene los atributos obligatorios para una categoría ML que requieren captura manual.
      *
-     * @return array<int, array{id: string, name: string, value_type: string, required: bool, hint: ?string, values: array<int, array{id: string, name: string}>}>
+     * @return array<int, array{id: string, name: string, value_type: string, required: bool, fixed: bool, auto_default: ?string, linked_field: ?string, default_unit: ?string, allowed_units: array<int, array{id: string, name: string}>, hint: ?string, values: array<int, array{id: string, name: string}>}>
      */
     public function getRequiredAttributes(string $categoryId): array
     {
@@ -111,7 +111,7 @@ class MercadoLibrePublishMetadataService
             return [];
         }
 
-        $cacheKey = "ml_cat_attrs_v2_{$cleanId}";
+        $cacheKey = "ml_cat_attrs_v3_{$cleanId}";
 
         return Cache::remember($cacheKey, now()->addMinutes(60), function () use ($cleanId): array {
             $rawAttributes = $this->client->fetchCategoryAttributes($cleanId);
@@ -150,6 +150,26 @@ class MercadoLibrePublishMetadataService
                     ];
                 }
 
+                $allowedUnits = [];
+                foreach ((array) ($attr['allowed_units'] ?? []) as $unit) {
+                    if (! is_array($unit)) {
+                        continue;
+                    }
+                    $unitId = trim((string) ($unit['id'] ?? $unit['name'] ?? ''));
+                    $unitName = trim((string) ($unit['name'] ?? $unit['id'] ?? ''));
+                    if ($unitId === '' && $unitName === '') {
+                        continue;
+                    }
+                    $allowedUnits[] = [
+                        'id' => $unitId !== '' ? $unitId : $unitName,
+                        'name' => $unitName !== '' ? $unitName : $unitId,
+                    ];
+                }
+
+                $defaultUnit = ! empty($attr['default_unit'])
+                    ? trim((string) $attr['default_unit'])
+                    : ($allowedUnits[0]['name'] ?? null);
+
                 $isFixed = ! empty($tags['fixed']);
                 $autoDefault = ($isFixed && count($values) === 1)
                     ? $values[0]['name']
@@ -163,6 +183,8 @@ class MercadoLibrePublishMetadataService
                     'fixed' => $isFixed,
                     'auto_default' => $autoDefault,
                     'linked_field' => $id === 'PART_NUMBER' ? 'part_number' : null,
+                    'default_unit' => $defaultUnit,
+                    'allowed_units' => $allowedUnits,
                     'hint' => ! empty($attr['hint']) ? (string) $attr['hint'] : null,
                     'values' => array_slice($values, 0, 100),
                 ];

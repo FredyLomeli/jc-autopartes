@@ -36,7 +36,7 @@ class SaveProductRequest extends FormRequest
                 Rule::unique('products', 'mercadolibre_id')->ignore($productId),
             ],
             'mercadolibre_permalink' => ['nullable', 'string', 'max:500'],
-            'mercadolibre_category_id' => ['nullable', 'string', 'max:40'],
+            'mercadolibre_category_id' => ['nullable', 'string', 'max:40', 'regex:/^ML[A-Z]\d+$/i'],
             'mercadolibre_listing_type' => ['nullable', 'string', Rule::in(['gold_special', 'gold_pro'])],
             'mercadolibre_publish_attributes' => ['nullable', 'array'],
             'mercadolibre_publish_attributes.*' => ['nullable', 'string', 'max:255'],
@@ -93,6 +93,17 @@ class SaveProductRequest extends FormRequest
             'price' => 'precio unitario',
             'stock' => 'existencia disponible',
             'status' => 'estado de publicación',
+            'mercadolibre_category_id' => 'categoría de Mercado Libre',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'mercadolibre_category_id.regex' => 'La categoría de Mercado Libre debe tener formato válido (ej. MLM22582 o MLM100676).',
         ];
     }
 }

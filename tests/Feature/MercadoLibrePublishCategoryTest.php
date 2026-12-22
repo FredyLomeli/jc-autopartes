@@ -172,4 +172,60 @@ class MercadoLibrePublishCategoryTest extends TestCase
         $this->assertSame('gold_pro', $product->mercadolibre_listing_type);
         $this->assertSame(['SIDE' => 'Izquierdo'], $product->mercadolibre_publish_attributes);
     }
+
+    public function test_category_attributes_exposes_default_unit_and_allowed_units_for_number_unit_attributes(): void
+    {
+        Cache::flush();
+        $admin = User::factory()->create();
+
+        Http::fake([
+            'https://api.mercadolibre.com/categories/MLM22582/attributes' => Http::response([
+                [
+                    'id' => 'RIM_DIAMETER',
+                    'name' => 'Diámetro del rin',
+                    'value_type' => 'number_unit',
+                    'tags' => ['required' => true],
+                    'default_unit' => '"',
+                    'allowed_units' => [
+                        ['id' => '"', 'name' => '"'],
+                        ['id' => 'cm', 'name' => 'cm'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson(route('admin.products.ml-category-attributes', 'MLM22582'))
+            ->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('attributes.0.id', 'RIM_DIAMETER')
+            ->assertJsonPath('attributes.0.value_type', 'number_unit')
+            ->assertJsonPath('attributes.0.default_unit', '"')
+            ->assertJsonPath('attributes.0.allowed_units.0.name', '"')
+            ->assertJsonPath('attributes.0.allowed_units.1.name', 'cm');
+    }
+
+    public function test_product_store_rejects_invalid_mercadolibre_category_id_format(): void
+    {
+        $admin = User::factory()->create();
+
+        $this->actingAs($admin)
+            ->post(route('admin.products.store'), [
+                'sku' => 'TEST-BAD-CAT',
+                'title' => 'Rin Aluminio R18 Chevrolet Cruze',
+                'category' => 'Carrocería y Colisión',
+                'vehicle_brand' => 'Chevrolet',
+                'vehicle_model' => 'Cruze',
+                'year_start' => 2011,
+                'year_end' => 2016,
+                'condition' => 'A',
+                'price' => 3499,
+                'stock' => 1,
+                'status' => 'draft',
+                'mercadolibre_category_id' => 'CHCRU11-2112',
+            ])
+            ->assertSessionHasErrors(['mercadolibre_category_id']);
+
+        $this->assertDatabaseMissing('products', ['sku' => 'TEST-BAD-CAT']);
+    }
 }

@@ -1014,4 +1014,95 @@ class MercadoLibreWebMasterPushTest extends TestCase
         $this->assertDatabaseCount('mercadolibre_sync_events', 1);
         $this->assertDatabaseHas('mercadolibre_sync_events', ['summary' => 'Evento reciente']);
     }
+
+    public function test_push_product_marks_closed_remote_listing_as_closed_not_error(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM7770001',
+            'title' => 'Faro Finalizado Remoto',
+            'slug' => 'faro-finalizado-remoto',
+            'sku' => 'FAR-CLOSED-1',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'BMW',
+            'vehicle_model' => 'Serie 3',
+            'year_start' => 2021,
+            'year_end' => 2024,
+            'condition' => 'A',
+            'price' => 5000.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM7770001' => Http::response([
+                'id' => 'MLM7770001',
+                'status' => 'closed',
+                'available_quantity' => 0,
+            ], 200),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->pushProduct(
+            $product,
+            MercadoLibreProductPushService::MODE_FULL
+        );
+
+        $this->assertSame('closed', $result['status']);
+        $this->assertSame('closed', $product->fresh()->mercadolibre_sync_status);
+    }
+
+    public function test_push_product_skips_auto_generated_fallback_description_and_pushes_custom_description_alone(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM7770002',
+            'title' => 'Salpicadera Cruze Izquierda',
+            'slug' => 'salpicadera-cruze-izq',
+            'sku' => 'CRU-SALP-1',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Chevrolet',
+            'vehicle_model' => 'Cruze',
+            'year_start' => 2011,
+            'year_end' => 2016,
+            'condition' => 'A',
+            'price' => 619.91,
+            'mercadolibre_price' => 799.00,
+            'stock' => 1,
+            'description' => 'Salpicadera Cruze Izquierda compatible con Chevrolet Cruze (2011–2016). Garantía oficial de JC Autopartes.',
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM7770002/description' => Http::response(['plain_text' => 'ok'], 200),
+            'https://api.mercadolibre.com/items/MLM7770002' => Http::response([
+                'id' => 'MLM7770002',
+                'title' => 'Salpicadera Cruze Izquierda',
+                'status' => 'active',
+                'price' => 799.00,
+                'available_quantity' => 1,
+                'sold_quantity' => 0,
+                'attributes' => [
+                    ['id' => 'SELLER_SKU', 'value_name' => 'CRU-SALP-1'],
+                ],
+                'pictures' => [],
+            ], 200),
+        ]);
+
+        $pushService = app(MercadoLibreProductPushService::class);
+
+        // Con la frase genérica autogenerada no debe sobrescribir la descripción en ML
+        $resFallback = $pushService->pushProduct($product, MercadoLibreProductPushService::MODE_FULL);
+        $this->assertSame('synced', $resFallback['status']);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/description'));
+
+        // Con una descripción real, aunque no cambien precio/stock/fotos, sí debe enviarla a ML
+        $product->update(['description' => 'Salpicadera original usada con pintura intacta y soportes completos.']);
+        $resCustom = $pushService->pushProduct($product->fresh(), MercadoLibreProductPushService::MODE_FULL);
+        $this->assertSame('synced', $resCustom['status']);
+        Http::assertSent(fn ($request) => $request->method() === 'PUT'
+            && $request->url() === 'https://api.mercadolibre.com/items/MLM7770002/description'
+            && ($request['plain_text'] ?? null) === 'Salpicadera original usada con pintura intacta y soportes completos.');
+    }
 }

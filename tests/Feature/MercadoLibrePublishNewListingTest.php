@@ -390,4 +390,75 @@ class MercadoLibrePublishNewListingTest extends TestCase
         $this->assertArrayNotHasKey('title', $lastPayload);
         $this->assertSame('me2', $lastPayload['shipping']['mode'] ?? null);
     }
+
+    public function test_publish_new_product_appends_default_unit_and_normalizes_number_unit_attributes(): void
+    {
+        $this->connectMeli();
+
+        Http::fake([
+            'https://api.mercadolibre.com/users/me' => Http::response(['id' => 99887766, 'tags' => []], 200),
+            'https://api.mercadolibre.com/categories/MLM22582/attributes' => Http::response([
+                [
+                    'id' => 'RIM_DIAMETER',
+                    'name' => 'Diámetro del rin',
+                    'value_type' => 'number_unit',
+                    'tags' => ['required' => true],
+                    'default_unit' => '"',
+                    'allowed_units' => [
+                        ['id' => '"', 'name' => '"'],
+                        ['id' => 'cm', 'name' => 'cm'],
+                    ],
+                ],
+            ], 200),
+            'https://api.mercadolibre.com/items' => Http::sequence()
+                ->push(['id' => 'MLM100001', 'permalink' => 'https://articulo.mercadolibre.com.mx/MLM-100001'], 201)
+                ->push(['id' => 'MLM100002', 'permalink' => 'https://articulo.mercadolibre.com.mx/MLM-100002'], 201)
+                ->push(['id' => 'MLM100003', 'permalink' => 'https://articulo.mercadolibre.com.mx/MLM-100003'], 201),
+        ]);
+
+        $pushService = app(\App\Services\MercadoLibre\MercadoLibreProductPushService::class);
+        $cases = [
+            ['sku' => 'RIM-UNIT-1', 'raw' => '18', 'expected' => '18 "'],
+            ['sku' => 'RIM-UNIT-2', 'raw' => '18”', 'expected' => '18 "'],
+            ['sku' => 'RIM-UNIT-3', 'raw' => '18 pulgadas', 'expected' => '18 pulgadas'],
+        ];
+
+        foreach ($cases as $idx => $case) {
+            $product = Product::query()->create([
+                'title' => "Rin Prueba {$idx} R18",
+                'slug' => "rin-prueba-{$idx}",
+                'sku' => $case['sku'],
+                'category' => 'Carrocería y Colisión',
+                'vehicle_brand' => 'Chevrolet',
+                'vehicle_model' => 'Cruze',
+                'year_start' => 2011,
+                'year_end' => 2016,
+                'condition' => 'A',
+                'price' => 3499.00,
+                'stock' => 1,
+                'status' => 'published',
+                'mercadolibre_category_id' => 'MLM22582',
+                'mercadolibre_publish_attributes' => ['RIM_DIAMETER' => $case['raw']],
+            ]);
+            $product->photos()->create([
+                'path' => 'https://example.com/rin.jpg',
+                'alt_text' => 'Rin',
+                'sort_order' => 1,
+            ]);
+
+            $result = $pushService->publishNewProduct($product->fresh('photos'));
+            $this->assertSame('synced', $result['status']);
+        }
+
+        $posts = collect(Http::recorded())
+            ->filter(fn ($pair) => $pair[0]->url() === 'https://api.mercadolibre.com/items' && $pair[0]->method() === 'POST')
+            ->values();
+
+        $this->assertCount(3, $posts);
+
+        foreach ($cases as $idx => $case) {
+            $attrs = collect($posts[$idx][0]->data()['attributes'] ?? [])->keyBy('id');
+            $this->assertSame($case['expected'], $attrs['RIM_DIAMETER']['value_name'] ?? null);
+        }
+    }
 }
