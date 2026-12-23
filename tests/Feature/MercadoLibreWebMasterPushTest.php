@@ -1105,4 +1105,101 @@ class MercadoLibreWebMasterPushTest extends TestCase
             && $request->url() === 'https://api.mercadolibre.com/items/MLM7770002/description'
             && ($request['plain_text'] ?? null) === 'Salpicadera original usada con pintura intacta y soportes completos.');
     }
+
+    public function test_dimensions_push_rounds_decimal_centimeters_up_to_integers(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM3029957971',
+            'title' => 'Pieza Con Medidas Decimales',
+            'slug' => 'pieza-medidas-decimales',
+            'sku' => 'VOJET19-DEC',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Volkswagen',
+            'vehicle_model' => 'Jetta',
+            'year_start' => 2019,
+            'year_end' => 2022,
+            'condition' => 'A',
+            'price' => 1200.00,
+            'stock' => 1,
+            'weight_kg' => 1.5,
+            'length_cm' => 15.2,
+            'width_cm' => 19.9,
+            'height_cm' => 25.0,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM3029957971' => Http::sequence()
+                ->push(['id' => 'MLM3029957971', 'status' => 'active', 'available_quantity' => 1], 200)
+                ->push(['id' => 'MLM3029957971', 'status' => 'active'], 200),
+        ]);
+
+        $result = app(MercadoLibreProductPushService::class)->pushProduct(
+            $product,
+            MercadoLibreProductPushService::MODE_DIMENSIONS
+        );
+
+        $this->assertSame('synced', $result['status']);
+        Http::assertSent(function ($request) {
+            if ($request->method() !== 'PUT') {
+                return false;
+            }
+            $attrs = collect($request['attributes'] ?? [])->keyBy('id');
+
+            return ($attrs['SELLER_PACKAGE_LENGTH']['value_name'] ?? null) === '16 cm'
+                && ($attrs['SELLER_PACKAGE_WIDTH']['value_name'] ?? null) === '20 cm'
+                && ($attrs['SELLER_PACKAGE_HEIGHT']['value_name'] ?? null) === '25 cm'
+                && ($attrs['SELLER_PACKAGE_WEIGHT']['value_name'] ?? null) === '1500 g';
+        });
+    }
+
+    public function test_sync_job_records_friendly_spanish_error_and_does_not_throw_on_http_400_validation_error(): void
+    {
+        $this->connectMeli();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM3889883374',
+            'title' => 'Pieza Con Alto Muy Chico',
+            'slug' => 'pieza-alto-chico',
+            'sku' => 'KIFOR14-SMALL',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Kia',
+            'vehicle_model' => 'Forte',
+            'year_start' => 2014,
+            'year_end' => 2018,
+            'condition' => 'A',
+            'price' => 1200.00,
+            'stock' => 1,
+            'weight_kg' => 6.5,
+            'length_cm' => 20,
+            'width_cm' => 25,
+            'height_cm' => 30,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM3889883374' => Http::sequence()
+                ->push(['id' => 'MLM3889883374', 'status' => 'active', 'available_quantity' => 1], 200)
+                ->push([
+                    'message' => 'Validation error',
+                    'error' => 'validation_error',
+                    'cause' => [
+                        [
+                            'type' => 'error',
+                            'message' => 'The packaging attributes [seller_package_height] are too small for the product dimensions',
+                        ],
+                    ],
+                ], 400),
+        ]);
+
+        $job = new SyncProductToMercadoLibreJob($product->id, MercadoLibreProductPushService::MODE_DIMENSIONS);
+        $job->handle(app(MercadoLibreProductPushService::class));
+
+        $fresh = $product->fresh();
+        $this->assertSame('error', $fresh->mercadolibre_sync_status);
+        $this->assertStringContainsString('Alto del paquete (seller_package_height)', (string) $fresh->mercadolibre_sync_error);
+        $this->assertStringContainsString('demasiado pequeña', (string) $fresh->mercadolibre_sync_error);
+    }
 }

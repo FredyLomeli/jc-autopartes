@@ -162,14 +162,16 @@ class MercadoLibreProductPushService
                 'payload' => $payload,
             ];
         } catch (Throwable $e) {
-            $this->recordPushOutcome($product, 'error', $e->getMessage());
-            $this->recordSyncEvent($product->id, $externalId, $mode, 'error', $e->getMessage());
+            $friendly = MercadoLibreErrorFormatter::format($e->getMessage());
+            $this->recordPushOutcome($product, 'error', $friendly);
+            $this->recordSyncEvent($product->id, $externalId, $mode, 'error', $friendly);
 
             Log::error('[PushWebToML] Error al sincronizar artículo hacia Mercado Libre.', [
                 'product_id' => $product->id,
                 'mercadolibre_id' => $externalId,
                 'mode' => $mode,
                 'error' => $e->getMessage(),
+                'friendly_error' => $friendly,
             ]);
 
             throw $e;
@@ -275,18 +277,20 @@ class MercadoLibreProductPushService
         } catch (MercadoLibreRateLimitException $e) {
             throw $e;
         } catch (Throwable $e) {
-            $this->recordPushOutcome($product, 'error', $e->getMessage());
-            $this->recordSyncEvent($product->id, null, self::MODE_PUBLISH, 'error', 'Error al crear en ML: ' . $e->getMessage());
+            $friendly = MercadoLibreErrorFormatter::format($e->getMessage());
+            $this->recordPushOutcome($product, 'error', $friendly);
+            $this->recordSyncEvent($product->id, null, self::MODE_PUBLISH, 'error', $friendly);
 
             Log::error('[PublishWebToML] Error al crear publicación en Mercado Libre.', [
                 'product_id' => $product->id,
                 'category_id' => $categoryId,
                 'error' => $e->getMessage(),
+                'friendly_error' => $friendly,
             ]);
 
             return [
                 'status' => 'error',
-                'message' => $e->getMessage(),
+                'message' => $friendly,
             ];
         }
 
@@ -456,12 +460,13 @@ class MercadoLibreProductPushService
         } catch (MercadoLibreRateLimitException $e) {
             throw $e;
         } catch (Throwable $e) {
-            $this->recordPushOutcome($product, 'error', $e->getMessage());
-            $this->recordSyncEvent($product->id, $externalId, 'manual', 'error', 'Error al finalizar en ML: ' . $e->getMessage());
+            $friendly = MercadoLibreErrorFormatter::format($e->getMessage());
+            $this->recordPushOutcome($product, 'error', $friendly);
+            $this->recordSyncEvent($product->id, $externalId, 'manual', 'error', 'Error al finalizar en ML: ' . $friendly);
 
             return [
                 'status' => 'error',
-                'message' => 'No se pudo finalizar la publicación en Mercado Libre: ' . $e->getMessage(),
+                'message' => 'No se pudo finalizar la publicación en Mercado Libre: ' . $friendly,
             ];
         }
 
@@ -939,11 +944,10 @@ class MercadoLibreProductPushService
 
         foreach ($dimensionMap as $attrId => $val) {
             if ($val !== null && (float) $val > 0) {
-                $cm = round((float) $val, 1);
-                $formattedCm = fmod($cm, 1.0) === 0.0 ? (string) (int) $cm : (string) $cm;
+                $cm = max(1, (int) ceil((float) $val));
                 $attrs[] = [
                     'id' => $attrId,
-                    'value_name' => "{$formattedCm} cm",
+                    'value_name' => "{$cm} cm",
                 ];
             }
         }

@@ -161,7 +161,7 @@ const scopeTabs = [
             <!-- Tabs + Filtros -->
             <div class="bg-blue-50 border border-blue-200 text-blue-900 rounded-card px-4 py-3 text-xs leading-relaxed space-y-1.5">
                 <p>
-                    <strong>Protección automática para Mercado Libre:</strong> cada vez que guardas peso y medidas se protegen de inmediato en la tienda (<code class="font-mono">dimensions_locked</code>) y su envío a Mercado Libre se agrupa en cola cada <strong>15 segundos</strong> (máx. 25 piezas/min), por lo que corregir un error dos veces en la misma fila no provoca bloqueos.
+                    <strong>Protección automática para Mercado Libre:</strong> cada vez que guardas peso y medidas se protegen de inmediato en la tienda (<code class="font-mono">dimensions_locked</code>) y su envío a Mercado Libre se agrupa en cola cada <strong>15 segundos</strong> (máx. 25 piezas/min), por lo que corregir un error dos veces en la misma fila no provoca bloqueos. Las dimensiones en cm se redondean hacia arriba a números enteros al enviarse a Mercado Libre.
                 </p>
                 <p>
                     <strong>¿Ves medidas distintas en Mercado Libre para un artículo "Sin medidas confirmadas"?</strong> Cuando el vendedor no ha guardado medidas propias (<code class="font-mono">SELLER_PACKAGE_*</code>), Mercado Libre muestra en su panel un cálculo interno que no expone por API. Captura aquí las medidas reales (en ML <em>Profundidad</em> equivale a <strong>Largo</strong>) y pulsa <strong>Guardar y proteger</strong> para enviarlas directo a Mercado Libre.
@@ -271,6 +271,7 @@ const scopeTabs = [
                                             :class="{
                                                 'bg-emerald-100 text-emerald-800': row.mercadolibre_sync_status === 'synced',
                                                 'bg-amber-100 text-amber-900': row.mercadolibre_sync_status === 'pending' || row.mercadolibre_sync_status === 'partial',
+                                                'bg-gray-200 text-gray-800': row.mercadolibre_sync_status === 'closed',
                                                 'bg-rose-100 text-rose-800': row.mercadolibre_sync_status === 'error',
                                             }"
                                             class="px-1.5 py-0.5 rounded font-bold uppercase text-[10px]"
@@ -282,11 +283,25 @@ const scopeTabs = [
                                                         ? 'ML cola'
                                                         : row.mercadolibre_sync_status === 'partial'
                                                             ? 'ML parcial'
-                                                            : 'ML error'
+                                                            : row.mercadolibre_sync_status === 'closed'
+                                                                ? 'ML finalizado'
+                                                                : 'ML error'
                                             }}
                                         </span>
                                     </div>
                                     <p class="font-bold text-dark text-xs leading-snug line-clamp-2">{{ row.title }}</p>
+                                    <p
+                                        v-if="row.mercadolibre_sync_error && row.mercadolibre_sync_status === 'error'"
+                                        class="mt-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium leading-snug text-rose-800"
+                                    >
+                                        {{ row.mercadolibre_sync_error }}
+                                    </p>
+                                    <p
+                                        v-else-if="row.mercadolibre_sync_error && row.mercadolibre_sync_status === 'partial'"
+                                        class="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium leading-snug text-amber-900"
+                                    >
+                                        {{ row.mercadolibre_sync_error }}
+                                    </p>
                                 </td>
 
                                 <td class="px-3 py-3 align-middle">

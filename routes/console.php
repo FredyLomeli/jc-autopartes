@@ -25,18 +25,14 @@ Schedule::call(static function () {
 
 /*
 |--------------------------------------------------------------------------
-| Tareas Programadas para Hosting Compartido (DirectAdmin / cPanel)
+| Tareas Programadas (Docker / supervisord)
 |--------------------------------------------------------------------------
-| Estas tareas se ejecutan mediante un único Cron Job en DirectAdmin:
-| * * * * * cd /home/usuario/domains/tudominio.com && /usr/local/bin/php artisan schedule:run >> /dev/null 2>&1
+| El worker de colas (`queue:work`) corre de forma permanente mediante
+| supervisord (`laravel-queue`), por lo que el scheduler solo dispara
+| tareas periódicas y el latido de monitoreo.
 */
 
-// 1. Procesamiento continuo de tareas encoladas (sin requerir daemon permanente)
-Schedule::command('queue:work --stop-when-empty --max-time=50')
-    ->everyMinute()
-    ->withoutOverlapping();
-
-// 2. Conciliación completa diaria con Mercado Libre (02:00 AM hora México, antes del respaldo de las 03:00 AM)
+// 1. Conciliación completa diaria con Mercado Libre (02:00 AM hora México, antes del respaldo de las 03:00 AM)
 Schedule::job(new SyncMercadoLibreIncrementalJob(
     limit: 50,
     status: 'active',

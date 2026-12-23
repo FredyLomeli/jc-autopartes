@@ -234,4 +234,52 @@ class ProductDimensionsAuditTest extends TestCase
         $this->assertSame('33.00', (string) $product->width_cm);
         $this->assertSame('24.00', (string) $product->height_cm);
     }
+
+    public function test_audit_page_exposes_ml_sync_status_and_error_and_clears_error_on_save(): void
+    {
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM3889883374',
+            'sku' => 'KIFOR14-240',
+            'title' => 'Pieza Con Error de Alto ML',
+            'slug' => 'pieza-error-alto-ml',
+            'category' => 'Motores',
+            'vehicle_brand' => 'Kia',
+            'vehicle_model' => 'Forte',
+            'year_start' => 2014,
+            'year_end' => 2018,
+            'condition' => 'A',
+            'price' => 5000,
+            'stock' => 1,
+            'weight_kg' => 6.5,
+            'height_cm' => 30,
+            'width_cm' => 25,
+            'length_cm' => 20,
+            'status' => 'published',
+            'dimensions_locked' => false,
+            'mercadolibre_sync_status' => 'error',
+            'mercadolibre_sync_error' => 'Mercado Libre rechazó la medida de Alto del paquete (seller_package_height) por ser demasiado pequeña para este tipo de pieza.',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.products.dimensions-audit', ['scope' => 'suspect']))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/Products/DimensionsAudit')
+                ->where('items.data.0.mercadolibre_sync_status', 'error')
+                ->where('items.data.0.mercadolibre_sync_error', 'Mercado Libre rechazó la medida de Alto del paquete (seller_package_height) por ser demasiado pequeña para este tipo de pieza.')
+            );
+
+        $this->actingAs($this->admin)
+            ->patch(route('admin.products.dimensions.update', $product), [
+                'weight_kg' => 6.5,
+                'length_cm' => 25,
+                'width_cm' => 30,
+                'height_cm' => 45,
+            ])
+            ->assertRedirect();
+
+        $fresh = $product->fresh();
+        $this->assertSame('pending', $fresh->mercadolibre_sync_status);
+        $this->assertNull($fresh->mercadolibre_sync_error);
+    }
 }

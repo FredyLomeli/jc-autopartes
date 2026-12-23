@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Exceptions\MercadoLibreRateLimitException;
 use App\Models\Product;
+use App\Services\MercadoLibre\MercadoLibreErrorFormatter;
 use App\Services\MercadoLibre\MercadoLibreProductPushService;
 use DateTimeInterface;
 use Illuminate\Bus\Queueable;
@@ -14,6 +15,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Job en segundo plano para empujar cambios del maestro web hacia Mercado Libre
@@ -86,6 +88,18 @@ class SyncProductToMercadoLibreJob implements ShouldQueue, ShouldBeUniqueUntilPr
                 'retry_after' => $e->retryAfterSeconds,
             ]);
             $this->release($e->retryAfterSeconds);
+        } catch (Throwable $e) {
+            if (MercadoLibreErrorFormatter::isValidationError($e->getMessage())) {
+                Log::warning('[SyncProductToML] Error de validación de Mercado Libre no reintentable; detalle guardado en el artículo.', [
+                    'product_id' => $product->id,
+                    'mode' => $this->mode,
+                    'error' => MercadoLibreErrorFormatter::format($e->getMessage()),
+                ]);
+
+                return;
+            }
+
+            throw $e;
         }
     }
 }

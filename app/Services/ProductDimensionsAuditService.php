@@ -105,6 +105,7 @@ class ProductDimensionsAuditService
                 'dimensions_locked' => $locked,
                 'dimensions_source_incomplete' => false,
                 'mercadolibre_sync_status' => ! empty($fresh->mercadolibre_id) ? 'pending' : $fresh->mercadolibre_sync_status,
+                'mercadolibre_sync_error' => ! empty($fresh->mercadolibre_id) ? null : $fresh->mercadolibre_sync_error,
             ]);
 
             if (! empty($fresh->mercadolibre_id)) {
@@ -247,6 +248,9 @@ class ProductDimensionsAuditService
                 'id',
                 'mercadolibre_id',
                 'mercadolibre_permalink',
+                'mercadolibre_sync_status',
+                'mercadolibre_sync_error',
+                'mercadolibre_pushed_at',
                 'sku',
                 'title',
                 'category',

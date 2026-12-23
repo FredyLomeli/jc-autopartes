@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Services\AdminProductService;
 use App\Services\CompanySettingService;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
+use App\Services\MercadoLibre\MercadoLibreErrorFormatter;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\MercadoLibre\MercadoLibrePublishMetadataService;
 use App\Services\MercadoLibre\MercadoLibreProductPushService;
@@ -181,7 +182,7 @@ class ProductController extends Controller
 
             return back()->with($flashType, $result['message']);
         } catch (\Throwable $e) {
-            return back()->with('error', "No se pudo sincronizar con Mercado Libre: {$e->getMessage()}");
+            return back()->with('error', 'No se pudo sincronizar con Mercado Libre: ' . MercadoLibreErrorFormatter::format($e->getMessage()));
         }
     }
 
