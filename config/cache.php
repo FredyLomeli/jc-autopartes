@@ -114,4 +114,16 @@ return [
 
     'prefix' => env('CACHE_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-cache-'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Serializable Classes
+    |--------------------------------------------------------------------------
+    |
+    | Restrict unserialization of PHP objects from cache to prevent object
+    | injection vulnerabilities (Laravel 13 default).
+    |
+    */
+
+    'serializable_classes' => false,
+
 ];

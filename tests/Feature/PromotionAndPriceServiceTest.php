@@ -104,4 +104,57 @@ class PromotionAndPriceServiceTest extends TestCase
         $response = $this->actingAs($user)->get(route('admin.promotions.index'));
         $response->assertStatus(200);
     }
+
+    public function test_price_service_promotion_cache_works_with_strict_serialization_disabled_classes(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        config([
+            'cache.stores.array.serialize' => true,
+            'cache.serializable_classes' => false,
+        ]);
+        \Illuminate\Support\Facades\Cache::forgetDriver('array');
+
+        $product = Product::query()->firstOrFail();
+        $product->update(['price' => 10000.00]);
+
+        Promotion::create([
+            'name' => 'Promo Cache Estricto',
+            'badge_label' => '10% OFF',
+            'mode' => 'direct',
+            'visible_discount_percentage' => 10.00,
+            'real_discount_percentage' => 10.00,
+            'scope_type' => 'custom',
+            'product_ids' => [$product->id],
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addHour(),
+            'is_active' => true,
+        ]);
+
+        $service = app(PriceService::class);
+
+        // 1ra llamada: llena caché con arreglos planos
+        $first = $service->getActivePromotionForProduct($product);
+        $this->assertInstanceOf(Promotion::class, $first);
+        $this->assertIsArray($first->product_ids);
+        $this->assertInstanceOf(\Carbon\CarbonInterface::class, $first->starts_at);
+        $this->assertInstanceOf(\Carbon\CarbonInterface::class, $first->ends_at);
+
+        // Verificar que lo cacheado sea deserializable con allowed_classes => false
+        $cachedRaw = \Illuminate\Support\Facades\Cache::get(PriceService::ACTIVE_PROMOTIONS_CACHE_KEY);
+        $roundTrip = unserialize(serialize($cachedRaw), ['allowed_classes' => false]);
+        $this->assertIsArray($roundTrip);
+        $this->assertCount(1, $roundTrip);
+        $this->assertIsArray($roundTrip[0]);
+        $this->assertStringNotContainsString('__PHP_Incomplete_Class', serialize($roundTrip));
+
+        // 2da llamada: lee desde caché serializada estricta
+        $second = $service->getActivePromotionForProduct($product);
+        $this->assertInstanceOf(Promotion::class, $second);
+        $this->assertEquals(9000.00, $service->getUnitPrice($product));
+
+        // Invalidación limpia
+        $service->clearPromotionsCache();
+        $this->assertFalse(\Illuminate\Support\Facades\Cache::has(PriceService::ACTIVE_PROMOTIONS_CACHE_KEY));
+    }
 }

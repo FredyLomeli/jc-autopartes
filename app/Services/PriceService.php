@@ -22,6 +22,8 @@ class PriceService
 
     public const DEFAULT_ML_COMMISSION_PCT = 10.0;
 
+    public const ACTIVE_PROMOTIONS_CACHE_KEY = 'active_promotions_list_v2';
+
     /**
      * Porcentaje de descuento configurado respecto al precio de Mercado Libre sin IVA.
      */
@@ -221,14 +223,18 @@ class PriceService
      */
     public function getActivePromotionForProduct(Product $product): ?Promotion
     {
-        // Se pueden cachear las promociones activas por 5 minutos
-        $promotions = Cache::remember('active_promotions_list', 300, function () {
+        $rows = Cache::remember(self::ACTIVE_PROMOTIONS_CACHE_KEY, 300, static function (): array {
             return Promotion::query()
                 ->where('is_active', true)
                 ->orderBy('order', 'asc')
                 ->orderBy('id', 'desc')
-                ->get();
+                ->toBase()
+                ->get()
+                ->map(static fn (object $row): array => (array) $row)
+                ->all();
         });
+
+        $promotions = Promotion::hydrate(is_array($rows) ? $rows : []);
 
         foreach ($promotions as $promo) {
             if ($promo->appliesToProduct($product)) {
@@ -237,6 +243,12 @@ class PriceService
         }
 
         return null;
+    }
+
+    public function clearPromotionsCache(): void
+    {
+        Cache::forget(self::ACTIVE_PROMOTIONS_CACHE_KEY);
+        Cache::forget('active_promotions_list');
     }
 
     public function calculateSubtotal(Product|int $product, int $quantity): float

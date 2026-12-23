@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Coupon;
 use App\Models\Promotion;
+use App\Services\PriceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -68,7 +68,7 @@ class PromotionController extends Controller
             'order' => (Promotion::max('order') ?? 0) + 1,
         ]);
 
-        Cache::forget('active_promotions_list');
+        app(PriceService::class)->clearPromotionsCache();
 
         return back()->with('success', 'Campaña de promoción creada exitosamente.');
     }
@@ -106,7 +106,7 @@ class PromotionController extends Controller
             'is_active' => $request->boolean('is_active', true),
         ]);
 
-        Cache::forget('active_promotions_list');
+        app(PriceService::class)->clearPromotionsCache();
 
         return back()->with('success', 'Campaña de promoción actualizada exitosamente.');
     }
@@ -117,7 +117,7 @@ class PromotionController extends Controller
     public function destroyPromotion(Promotion $promotion): RedirectResponse
     {
         $promotion->delete();
-        Cache::forget('active_promotions_list');
+        app(PriceService::class)->clearPromotionsCache();
 
         return back()->with('success', 'Campaña de promoción eliminada exitosamente.');
     }
