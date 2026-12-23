@@ -4,6 +4,7 @@ namespace App\Services\MercadoLibre;
 
 use App\Contracts\MarketplaceClient;
 use App\Exceptions\MercadoLibreNotFoundException;
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Models\MarketplaceRawItem;
 use App\Models\Product;
 use App\Models\ProductPhoto;
@@ -109,6 +110,8 @@ class MercadoLibreCatalogSyncService
 
                 $nextOffset = $offset + count($payloads);
                 $hasMore = ! empty($nextScrollId) && count($itemIds) > 0;
+            } catch (MercadoLibreRateLimitException $e) {
+                throw $e;
             } catch (Throwable $e) {
                 $errors[] = [
                     'id_publicacion' => 'CONEXION_API',
@@ -145,7 +148,7 @@ class MercadoLibreCatalogSyncService
 
             // Normalizar e insertar en products + raw item
             try {
-                $result = $this->persistMappedPayload($payload, $mapped);
+                $result = $this->persistMappedPayload($payload, $mapped, loadPhotos: false);
 
                 if ($result['is_new']) {
                     $createdCount++;
@@ -562,7 +565,7 @@ class MercadoLibreCatalogSyncService
             $meliId = $mapped['attributes']['mercadolibre_id'];
 
             try {
-                $result = $this->persistMappedPayload($payload, $mapped, saveRawItem: false);
+                $result = $this->persistMappedPayload($payload, $mapped, saveRawItem: false, loadPhotos: false);
 
                 if ($result['is_new']) {
                     $createdCount++;
@@ -804,16 +807,33 @@ class MercadoLibreCatalogSyncService
             $cleanUrls = ['imagenes/placeholders/colision.svg'];
         }
 
+        $existingPaths = $product->photos()
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->pluck('path')
+            ->values()
+            ->all();
+
+        if ($existingPaths === $cleanUrls) {
+            return;
+        }
+
         $product->photos()->delete();
 
+        $now = now();
+        $rows = [];
         foreach ($cleanUrls as $index => $url) {
-            ProductPhoto::query()->create([
+            $rows[] = [
                 'product_id' => $product->id,
                 'path' => $url,
                 'alt_text' => "{$product->title} - Fotografía " . ($index + 1),
                 'sort_order' => $index + 1,
-            ]);
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
         }
+
+        ProductPhoto::query()->insert($rows);
     }
 
     /**
@@ -823,30 +843,34 @@ class MercadoLibreCatalogSyncService
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
      */
-    private function resolveUniqueSkuAndSlug(array $attributes, string $meliId, ?int $ignoreProductId = null): array
+    private function resolveUniqueSkuAndSlug(array $attributes, string $meliId, ?int $ignoreProductId = null, ?Product $existingProduct = null): array
     {
         $suffix = preg_replace('/[^A-Za-z0-9]/', '', $meliId) ?: Str::random(6);
 
         $sku = (string) ($attributes['sku'] ?? '');
-        $skuTaken = Product::query()
-            ->where('sku', $sku)
-            ->when($ignoreProductId !== null, fn ($q) => $q->where('id', '!=', $ignoreProductId))
-            ->exists();
+        if ($existingProduct === null || $sku !== (string) $existingProduct->sku) {
+            $skuTaken = Product::query()
+                ->where('sku', $sku)
+                ->when($ignoreProductId !== null, fn ($q) => $q->where('id', '!=', $ignoreProductId))
+                ->exists();
 
-        if ($skuTaken) {
-            $shortSuffix = '-' . substr($suffix, -8);
-            $attributes['sku'] = Str::limit($sku, 64 - strlen($shortSuffix), '') . $shortSuffix;
+            if ($skuTaken) {
+                $shortSuffix = '-' . substr($suffix, -8);
+                $attributes['sku'] = Str::limit($sku, 64 - strlen($shortSuffix), '') . $shortSuffix;
+            }
         }
 
         $slug = (string) ($attributes['slug'] ?? '');
-        $slugTaken = Product::query()
-            ->where('slug', $slug)
-            ->when($ignoreProductId !== null, fn ($q) => $q->where('id', '!=', $ignoreProductId))
-            ->exists();
+        if ($existingProduct === null || $slug !== (string) $existingProduct->slug) {
+            $slugTaken = Product::query()
+                ->where('slug', $slug)
+                ->when($ignoreProductId !== null, fn ($q) => $q->where('id', '!=', $ignoreProductId))
+                ->exists();
 
-        if ($slugTaken) {
-            $slugSuffix = '-' . strtolower($suffix);
-            $attributes['slug'] = Str::limit($slug, 255 - strlen($slugSuffix), '') . $slugSuffix;
+            if ($slugTaken) {
+                $slugSuffix = '-' . strtolower($suffix);
+                $attributes['slug'] = Str::limit($slug, 255 - strlen($slugSuffix), '') . $slugSuffix;
+            }
         }
 
         return $attributes;
@@ -902,7 +926,7 @@ class MercadoLibreCatalogSyncService
      * @param  array{attributes: array<string, mixed>, photo_urls: array<int, string>, target_price: float, target_stock: int}  $mapped
      * @return array{product: Product, is_new: bool}
      */
-    private function persistMappedPayload(array $payload, array $mapped, bool $saveRawItem = true): array
+    private function persistMappedPayload(array $payload, array $mapped, bool $saveRawItem = true, bool $loadPhotos = true): array
     {
         $meliId = (string) ($mapped['attributes']['mercadolibre_id'] ?? ($payload['id'] ?? ''));
 
@@ -923,7 +947,7 @@ class MercadoLibreCatalogSyncService
             }
         }
 
-        return DB::transaction(function () use ($payload, $mapped, $meliId) {
+        return DB::transaction(function () use ($payload, $mapped, $meliId, $loadPhotos) {
             /** @var Product|null $product */
             $product = Product::query()
                 ->where('mercadolibre_id', $meliId)
@@ -931,7 +955,7 @@ class MercadoLibreCatalogSyncService
 
             $isNew = false;
 
-            $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id);
+            $attributes = $this->resolveUniqueSkuAndSlug($mapped['attributes'], $meliId, $product?->id, $product);
 
             if ($product) {
                 $product->update($this->preserveLocalWebFields($product, $attributes, $payload));
@@ -940,11 +964,22 @@ class MercadoLibreCatalogSyncService
                 $isNew = true;
             }
 
-            $this->priceService->setPrice($product, $mapped['target_price']);
-            $this->stockService->setStock($product, $mapped['target_stock']);
+            $targetPrice = round((float) $mapped['target_price'], 2);
+            if ($isNew || abs((float) $product->price - $targetPrice) >= 0.01) {
+                $this->priceService->setPrice($product, $targetPrice);
+            }
+
+            $targetStock = (int) $mapped['target_stock'];
+            if ($isNew || (int) $product->stock !== $targetStock) {
+                $this->stockService->setStock($product, $targetStock);
+            }
+
             $this->syncProductPhotos($product, $mapped['photo_urls']);
 
-            return ['product' => $product->fresh(['photos']), 'is_new' => $isNew];
+            return [
+                'product' => $loadPhotos ? $product->fresh(['photos']) : $product,
+                'is_new' => $isNew,
+            ];
         });
     }
 

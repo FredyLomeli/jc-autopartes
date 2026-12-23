@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Contracts\MarketplaceClient;
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Services\MercadoLibre\MercadoLibreClient;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use Illuminate\Support\Facades\Config;
@@ -87,23 +88,15 @@ class MercadoLibreServiceTest extends TestCase
     public function test_client_fetch_listings_multi_get(): void
     {
         Http::fake([
-            'https://api.mercadolibre.com/items?ids=MLM101%2CMLM102' => Http::response([
-                [
-                    'code' => 200,
-                    'body' => [
-                        'id' => 'MLM101',
-                        'title' => 'Cofre Versa 2018',
-                        'price' => 3200,
-                    ],
-                ],
-                [
-                    'code' => 200,
-                    'body' => [
-                        'id' => 'MLM102',
-                        'title' => 'Faro Izquierdo Versa 2018',
-                        'price' => 1400,
-                    ],
-                ],
+            'https://api.mercadolibre.com/items/MLM101' => Http::response([
+                'id' => 'MLM101',
+                'title' => 'Cofre Versa 2018',
+                'price' => 3200,
+            ], 200),
+            'https://api.mercadolibre.com/items/MLM102' => Http::response([
+                'id' => 'MLM102',
+                'title' => 'Faro Izquierdo Versa 2018',
+                'price' => 1400,
             ], 200),
         ]);
 
@@ -116,6 +109,59 @@ class MercadoLibreServiceTest extends TestCase
         $this->assertCount(2, $listings);
         $this->assertEquals('MLM101', $listings[0]['id']);
         $this->assertEquals('MLM102', $listings[1]['id']);
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/items?ids='));
+    }
+
+    public function test_client_fetch_listings_skips_not_found_and_retries_rate_limited_items(): void
+    {
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM101' => Http::response([
+                'id' => 'MLM101',
+                'title' => 'Cofre Versa 2018',
+                'price' => 3200,
+            ], 200),
+            'https://api.mercadolibre.com/items/MLM404' => Http::response([
+                'message' => 'Item not found',
+            ], 404),
+            'https://api.mercadolibre.com/items/MLM429' => Http::sequence()
+                ->push(['message' => 'rate_limited'], 429, ['Retry-After' => '1'])
+                ->push(['id' => 'MLM429', 'title' => 'Recuperado'], 200),
+        ]);
+
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
+
+        $client = new MercadoLibreClient($oauthMock);
+        $listings = $client->fetchListings(['MLM101', 'MLM404', 'MLM429']);
+
+        $this->assertCount(2, $listings);
+        $this->assertSame(['MLM101', 'MLM429'], array_column($listings, 'id'));
+    }
+
+    public function test_client_fetch_listings_rethrows_rate_limit_exception_when_429_persists(): void
+    {
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM1' => Http::response(['id' => 'MLM1'], 200),
+            'https://api.mercadolibre.com/items/MLM2' => Http::response(['id' => 'MLM2'], 200),
+            'https://api.mercadolibre.com/items/MLM3' => Http::response(['id' => 'MLM3'], 200),
+            'https://api.mercadolibre.com/items/MLM429' => Http::sequence()
+                ->push(['message' => 'rate_limited'], 429, ['Retry-After' => '12'])
+                ->push(['message' => 'rate_limited'], 429, ['Retry-After' => '12']),
+            'https://api.mercadolibre.com/items/MLM5' => Http::response(['id' => 'MLM5'], 200),
+        ]);
+
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
+
+        $client = new MercadoLibreClient($oauthMock);
+
+        try {
+            $client->fetchListings(['MLM1', 'MLM2', 'MLM3', 'MLM429', 'MLM5']);
+            $this->fail('Se esperaba MercadoLibreRateLimitException cuando persiste HTTP 429.');
+        } catch (MercadoLibreRateLimitException $e) {
+            $this->assertSame(12, $e->retryAfterSeconds);
+            Http::assertNotSent(fn ($req) => $req->url() === 'https://api.mercadolibre.com/items/MLM5');
+        }
     }
 
     public function test_client_search_listings_with_token(): void

@@ -513,50 +513,35 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
             'https://api.mercadolibre.com/users/99887766/items/search*' => Http::sequence()
                 ->push(['results' => ['MLM3001001'], 'scroll_id' => null, 'paging' => ['total' => 1]], 200)
                 ->push(['results' => ['MLM3001002'], 'scroll_id' => null, 'paging' => ['total' => 1]], 200),
-            'https://api.mercadolibre.com/items?ids=MLM3001001' => Http::response([
-                [
-                    'code' => 200,
-                    'body' => [
-                        'id' => 'MLM3001001',
-                        'title' => 'Motor Versa Activo',
-                        'price' => 18500,
-                        'available_quantity' => 1,
-                        'status' => 'active',
-                        'category_id' => 'MLM169191',
-                        'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'ACT-1']],
-                        'pictures' => [],
-                    ],
-                ],
+            'https://api.mercadolibre.com/items/MLM3001001' => Http::response([
+                'id' => 'MLM3001001',
+                'title' => 'Motor Versa Activo',
+                'price' => 18500,
+                'available_quantity' => 1,
+                'status' => 'active',
+                'category_id' => 'MLM169191',
+                'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'ACT-1']],
+                'pictures' => [],
             ], 200),
-            'https://api.mercadolibre.com/items?ids=MLM3001002' => Http::response([
-                [
-                    'code' => 200,
-                    'body' => [
-                        'id' => 'MLM3001002',
-                        'title' => 'Faro Versa Pausado',
-                        'price' => 2200,
-                        'available_quantity' => 1,
-                        'status' => 'paused',
-                        'category_id' => 'MLM158318',
-                        'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'PAU-2']],
-                        'pictures' => [],
-                    ],
-                ],
+            'https://api.mercadolibre.com/items/MLM3001002' => Http::response([
+                'id' => 'MLM3001002',
+                'title' => 'Faro Versa Pausado',
+                'price' => 2200,
+                'available_quantity' => 1,
+                'status' => 'paused',
+                'category_id' => 'MLM158318',
+                'attributes' => [['id' => 'BRAND', 'value_name' => 'Nissan'], ['id' => 'SELLER_SKU', 'value_name' => 'PAU-2']],
+                'pictures' => [],
             ], 200),
-            'https://api.mercadolibre.com/items?ids=MLM888111000' => Http::response([
-                [
-                    'code' => 200,
-                    'body' => [
-                        'id' => 'MLM888111000',
-                        'title' => 'Sensor Cerrado Sin Webhook',
-                        'price' => 950,
-                        'available_quantity' => 0,
-                        'status' => 'closed',
-                        'sub_status' => ['deleted'],
-                        'attributes' => [],
-                        'pictures' => [],
-                    ],
-                ],
+            'https://api.mercadolibre.com/items/MLM888111000' => Http::response([
+                'id' => 'MLM888111000',
+                'title' => 'Sensor Cerrado Sin Webhook',
+                'price' => 950,
+                'available_quantity' => 0,
+                'status' => 'closed',
+                'sub_status' => ['deleted'],
+                'attributes' => [],
+                'pictures' => [],
             ], 200),
         ]);
 

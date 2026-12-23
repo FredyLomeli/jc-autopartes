@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use Illuminate\Bus\Queueable;
@@ -18,9 +19,14 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     /**
-     * Número de intentos en caso de falla transitoria de red.
+     * Número de intentos en caso de falla transitoria de red o rate limit.
      */
-    public int $tries = 3;
+    public int $tries = 5;
+
+    /**
+     * Número máximo de excepciones reales permitidas (los release() por 429 no consumen este límite).
+     */
+    public int $maxExceptions = 3;
 
     /**
      * Tiempo límite de ejecución por lote (60 segundos máximo).
@@ -100,7 +106,7 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     resetReport: false,
                     isStatusTransition: false,
                     runStartedAt: $effectiveRunStartedAt,
-                )->delay(now()->addSeconds(2));
+                );
             } elseif ($this->autoContinue && ! empty($this->remainingStatuses)) {
                 $nextStatus = $this->remainingStatuses[0];
                 $restStatuses = array_values(array_slice($this->remainingStatuses, 1));
@@ -116,7 +122,7 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                     resetReport: false,
                     isStatusTransition: true,
                     runStartedAt: $effectiveRunStartedAt,
-                )->delay(now()->addSeconds(2));
+                );
             } elseif (! $this->fixture) {
                 if ($this->autoContinue) {
                     try {
@@ -129,6 +135,15 @@ class SyncMercadoLibreIncrementalJob implements ShouldQueue
                 }
                 Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);
             }
+        } catch (MercadoLibreRateLimitException $e) {
+            Log::warning('[SyncMercadoLibreJob] HTTP 429 detectado; pausando y reencolando lote sin marcar fallo.', [
+                'retry_after' => $e->retryAfterSeconds,
+                'status' => $this->status,
+                'offset' => $this->offset,
+            ]);
+            $this->release($e->retryAfterSeconds);
+
+            return;
         } catch (Throwable $e) {
             if (! $this->fixture) {
                 Cache::forget(MercadoLibreCatalogSyncService::FULL_SYNC_ACTIVE_CACHE_KEY);

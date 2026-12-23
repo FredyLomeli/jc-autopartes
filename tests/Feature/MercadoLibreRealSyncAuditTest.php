@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Contracts\MarketplaceClient;
 use App\Models\MarketplaceToken;
 use App\Models\Product;
+use App\Models\ProductPhoto;
 use App\Models\User;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -223,5 +224,55 @@ class MercadoLibreRealSyncAuditTest extends TestCase
 
         $this->assertSame(0, $directBatch['failed_count']);
         $this->assertCount(0, $directBatch['errors']);
+    }
+
+    public function test_sync_product_photos_skips_rewrite_when_unchanged_and_updates_when_changed(): void
+    {
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM5550001',
+            'title' => 'Faro Prueba Fotos',
+            'slug' => 'faro-prueba-fotos',
+            'sku' => 'FARO-FOTO-1',
+            'category' => 'Iluminación',
+            'vehicle_brand' => 'Nissan',
+            'vehicle_model' => 'Versa',
+            'year_start' => 2018,
+            'year_end' => 2020,
+            'condition' => 'A',
+            'price' => 1500.00,
+            'stock' => 1,
+            'status' => 'published',
+        ]);
+
+        $url1 = 'https://http2.mlstatic.com/D_FOTO_1.jpg';
+        $url2 = 'https://http2.mlstatic.com/D_FOTO_2.jpg';
+        $url3 = 'https://http2.mlstatic.com/D_FOTO_3.jpg';
+
+        $photo1 = ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => $url1,
+            'mercadolibre_picture_id' => 'PIC-123',
+            'alt_text' => 'Foto 1',
+            'sort_order' => 1,
+        ]);
+        $photo2 = ProductPhoto::query()->create([
+            'product_id' => $product->id,
+            'path' => $url2,
+            'alt_text' => 'Foto 2',
+            'sort_order' => 2,
+        ]);
+
+        $syncService = app(MercadoLibreCatalogSyncService::class);
+
+        $syncService->syncProductPhotos($product, [$url1, $url2]);
+        $afterNoop = $product->photos()->orderBy('sort_order')->orderBy('id')->get();
+        $this->assertSame([$photo1->id, $photo2->id], $afterNoop->pluck('id')->all());
+        $this->assertSame('PIC-123', $afterNoop->first()->mercadolibre_picture_id);
+
+        $syncService->syncProductPhotos($product, [$url2, $url3]);
+        $afterUpdate = $product->photos()->orderBy('sort_order')->orderBy('id')->get();
+        $this->assertSame([$url2, $url3], $afterUpdate->pluck('path')->all());
+        $this->assertSame([1, 2], $afterUpdate->pluck('sort_order')->all());
+        $this->assertNotContains($photo1->id, $afterUpdate->pluck('id')->all());
     }
 }

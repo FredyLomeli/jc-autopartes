@@ -5,12 +5,15 @@ namespace App\Services\MercadoLibre;
 use App\Contracts\MarketplaceClient;
 use App\Exceptions\MercadoLibreNotFoundException;
 use App\Exceptions\MercadoLibreRateLimitException;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class MercadoLibreClient implements MarketplaceClient
 {
+    private const FETCH_LISTINGS_CONCURRENCY = 4;
+
     private readonly string $apiBaseUrl;
 
     public function __construct(
@@ -36,42 +39,95 @@ class MercadoLibreClient implements MarketplaceClient
     }
 
     /**
-     * Obtiene en bloque (multi-get) el detalle de múltiples publicaciones en lotes de hasta 20 ítems (/items?ids=...).
+     * Obtiene el detalle de múltiples publicaciones en paralelo controlado (GET /items/{id}).
+     * Mercado Libre retiró el endpoint multi-get (/items?ids=...) con HTTP 410 Gone.
      *
      * @param  array<int, string>  $externalIds
      * @return array<int, array<string, mixed>>
      */
     public function fetchListings(array $externalIds): array
     {
-        if (empty($externalIds)) {
+        $uniqueIds = array_values(array_unique(array_filter(
+            array_map(static fn ($id): string => trim((string) $id), $externalIds),
+            static fn (string $id): bool => $id !== ''
+        )));
+
+        if ($uniqueIds === []) {
             return [];
         }
 
+        $accessToken = $this->oauthService->getValidAccessToken();
+        if (empty($accessToken)) {
+            throw new RuntimeException('No hay una sesión activa de Mercado Libre o el token no pudo ser renovado. Vincula la cuenta en Configuración.');
+        }
+
         $allListings = [];
-        $chunks = array_chunk(array_values(array_unique($externalIds)), 20);
+        $throttled = false;
 
-        foreach ($chunks as $chunk) {
-            $idsParam = implode(',', $chunk);
-            $response = $this->authenticatedRequest()->get("{$this->apiBaseUrl}/items", [
-                'ids' => $idsParam,
-            ]);
-
-            if ($response->successful()) {
-                $items = $response->json();
-                if (is_array($items)) {
-                    foreach ($items as $entry) {
-                        if (isset($entry['code']) && $entry['code'] === 200 && isset($entry['body'])) {
-                            $allListings[] = (array) $entry['body'];
-                        } elseif (! isset($entry['code']) && is_array($entry)) {
-                            $allListings[] = $entry;
-                        }
-                    }
-                }
-            } else {
-                // Si falla el multi-get, recurrir a fetch individual para no perder el lote completo
+        foreach (array_chunk($uniqueIds, self::FETCH_LISTINGS_CONCURRENCY) as $chunk) {
+            if ($throttled) {
                 foreach ($chunk as $singleId) {
                     try {
-                        $allListings[] = $this->fetchListing((string) $singleId);
+                        $allListings[] = $this->fetchListing($singleId);
+                    } catch (MercadoLibreRateLimitException $e) {
+                        throw $e;
+                    } catch (\Throwable) {
+                        // Se omiten ítems individuales con error para registrarlos en el reporte
+                    }
+                }
+                continue;
+            }
+
+            $rateLimitedIds = [];
+            $retryAfterSeconds = 5;
+
+            $responses = Http::pool(function (Pool $pool) use ($chunk, $accessToken): array {
+                $requests = [];
+                foreach ($chunk as $singleId) {
+                    $requests[] = $pool->as($singleId)
+                        ->withToken($accessToken)
+                        ->acceptJson()
+                        ->timeout(20)
+                        ->get("{$this->apiBaseUrl}/items/{$singleId}");
+                }
+
+                return $requests;
+            });
+
+            foreach ($chunk as $singleId) {
+                $response = $responses[$singleId] ?? null;
+                if (! $response instanceof Response) {
+                    continue;
+                }
+
+                if ($response->successful()) {
+                    $data = $response->json();
+                    if (is_array($data)) {
+                        $allListings[] = $data;
+                    }
+                    continue;
+                }
+
+                if ($response->status() === 429) {
+                    $throttled = true;
+                    $rateLimitedIds[] = $singleId;
+                    $retryAfterSeconds = max(
+                        $retryAfterSeconds,
+                        min(30, max(2, (int) ($response->header('Retry-After') ?: 5)))
+                    );
+                }
+            }
+
+            if ($rateLimitedIds !== []) {
+                if (! app()->runningUnitTests()) {
+                    sleep($retryAfterSeconds);
+                }
+
+                foreach ($rateLimitedIds as $singleId) {
+                    try {
+                        $allListings[] = $this->fetchListing($singleId);
+                    } catch (MercadoLibreRateLimitException $e) {
+                        throw $e;
                     } catch (\Throwable) {
                         // Se omiten ítems individuales con error para registrarlos en el reporte
                     }

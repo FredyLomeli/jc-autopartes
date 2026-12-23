@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Http\Controllers\Controller;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
@@ -97,6 +98,18 @@ class MercadoLibreSyncController extends Controller
                 'items' => $result['items'],
                 'errors' => $result['errors'],
             ]);
+        } catch (MercadoLibreRateLimitException $e) {
+            Log::warning('HTTP 429 en sincronización manual por lotes de Mercado Libre', [
+                'retry_after' => $e->retryAfterSeconds,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => "Mercado Libre limitó temporalmente las peticiones. Espera {$e->retryAfterSeconds} segundos e intenta nuevamente.",
+                'error_type' => 'RATE_LIMITED_MELI',
+                'retry_after' => $e->retryAfterSeconds,
+                'has_more' => false,
+            ], 429);
         } catch (Throwable $e) {
             Log::error('Error en sincronización por lotes de Mercado Libre', ['error' => $e->getMessage()]);
 

@@ -2,7 +2,9 @@
 
 namespace Tests\Unit;
 
+use App\Exceptions\MercadoLibreRateLimitException;
 use App\Jobs\SyncMercadoLibreIncrementalJob;
+use App\Models\MarketplaceToken;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use Illuminate\Support\Facades\Queue;
@@ -91,5 +93,24 @@ class SyncMercadoLibreIncrementalJobTest extends TestCase
                 && $job->autoContinue === true
                 && $job->fixture === true;
         });
+    }
+
+    public function test_job_releases_cleanly_on_rate_limit_exception(): void
+    {
+        $syncServiceMock = $this->createMock(MercadoLibreCatalogSyncService::class);
+        $syncServiceMock->expects($this->once())
+            ->method('syncBatch')
+            ->willThrowException(new MercadoLibreRateLimitException('rate limited', 25));
+
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getActiveToken')->willReturn(new MarketplaceToken());
+
+        $job = \Mockery::mock(SyncMercadoLibreIncrementalJob::class, [50, null, 0, 'active', true, false])->makePartial();
+        $job->shouldReceive('release')->once()->with(25);
+
+        $job->handle($syncServiceMock, $oauthMock);
+
+        $this->assertSame(5, $job->tries);
+        $this->assertSame(3, $job->maxExceptions);
     }
 }
