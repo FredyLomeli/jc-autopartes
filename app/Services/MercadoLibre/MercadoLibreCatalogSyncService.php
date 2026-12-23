@@ -632,6 +632,18 @@ class MercadoLibreCatalogSyncService
     }
 
     /**
+     * Ruta del reporte de diagnóstico (aislada durante pruebas automatizadas).
+     */
+    public function diagnosticReportPath(): string
+    {
+        if (app()->runningUnitTests()) {
+            return storage_path('framework/testing/mercadolibre_sync_report.json');
+        }
+
+        return storage_path('app/mercadolibre_sync_report.json');
+    }
+
+    /**
      * Genera o actualiza el archivo JSON de diagnóstico y auditoría sin agotar memoria RAM.
      *
      * @param  array<string, mixed>  $batchResult
@@ -639,7 +651,7 @@ class MercadoLibreCatalogSyncService
      */
     public function generateDiagnosticReport(array $batchResult, array $options = []): string
     {
-        $reportPath = storage_path('app/mercadolibre_sync_report.json');
+        $reportPath = $this->diagnosticReportPath();
         $dir = dirname($reportPath);
         if (! File::isDirectory($dir)) {
             File::makeDirectory($dir, 0755, true);
@@ -711,7 +723,7 @@ class MercadoLibreCatalogSyncService
      */
     public function getDiagnosticReport(): array
     {
-        $reportPath = storage_path('app/mercadolibre_sync_report.json');
+        $reportPath = $this->diagnosticReportPath();
 
         if (! File::exists($reportPath)) {
             return [

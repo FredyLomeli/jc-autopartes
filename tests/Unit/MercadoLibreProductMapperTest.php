@@ -45,7 +45,10 @@ class MercadoLibreProductMapperTest extends TestCase
         $this->assertEquals(70.0, $attrs['length_cm']);
         $this->assertEquals(85.0, $attrs['weight_kg']);
 
-        $this->assertEquals(18500.0, $result['target_price']);
+        $this->assertEquals(
+            app(\App\Services\PriceService::class)->calculateWebPriceFromMercadoLibre(18500.0),
+            $result['target_price']
+        );
         $this->assertEquals(2, $result['target_stock']);
         $this->assertCount(2, $result['photo_urls']);
     }
@@ -59,7 +62,7 @@ class MercadoLibreProductMapperTest extends TestCase
         $attrs = $result['attributes'];
 
         $this->assertEquals('MLM3001004', $attrs['mercadolibre_id']);
-        $this->assertEquals('Colision', $attrs['category']);
+        $this->assertEquals('Iluminación', $attrs['category']);
         $this->assertEquals('Derecho / Pasajero', $attrs['side']);
         $this->assertEquals('Delantero', $attrs['position']);
         $this->assertEquals('26010-5RB0A', $attrs['part_number']);

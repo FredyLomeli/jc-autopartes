@@ -24,10 +24,12 @@ class PublicCatalogAndSeoTest extends TestCase
         $response = $this->get('/');
 
         $response->assertStatus(200);
-        $response->assertSee('Piezas Destacadas en Inventario', false);
-        $response->assertSee('Motor 3/4 1.6L HR16DE Nissan Versa Original', false);
-        $response->assertSee('NP300 Frontier', false);
-        $response->assertSee('Silverado', false);
+        $response->assertSee('¡Estas son las marcas con las que trabajamos!', false);
+        $response->assertSee('Nuestra Misión', false);
+        $response->assertSee('Nuestra Visión', false);
+        $response->assertSee('Nissan', false);
+        $response->assertSee('Chevrolet', false);
+        $response->assertSee('Motores', false);
     }
 
     public function test_catalog_filters_results_and_excludes_draft_products(): void

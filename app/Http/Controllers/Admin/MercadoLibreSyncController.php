@@ -114,14 +114,15 @@ class MercadoLibreSyncController extends Controller
      */
     public function report(Request $request): JsonResponse|BinaryFileResponse
     {
-        $reportPath = storage_path('app/mercadolibre_sync_report.json');
-
-        if ($request->boolean('download') && file_exists($reportPath)) {
-            return response()->download(
-                $reportPath,
-                'mercadolibre_sync_report_' . date('Y-m-d_His') . '.json',
-                ['Content-Type' => 'application/json']
-            );
+        if ($request->boolean('download')) {
+            $reportPath = $this->syncService->diagnosticReportPath();
+            if (file_exists($reportPath)) {
+                return response()->download(
+                    $reportPath,
+                    'mercadolibre_sync_report_' . date('Y-m-d_His') . '.json',
+                    ['Content-Type' => 'application/json']
+                );
+            }
         }
 
         $reportData = $this->syncService->getDiagnosticReport();
