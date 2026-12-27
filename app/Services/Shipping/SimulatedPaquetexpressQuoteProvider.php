@@ -6,7 +6,7 @@ use App\Contracts\ShippingQuoteProvider;
 
 /**
  * Proveedor simulado de cotización para Paquetexpress.
- * Calcula un estimado realista por zona postal (origen Tepatitlán C.P. 47600),
+ * Calcula un estimado realista por zona postal (origen Tepatitlán C.P. 47656, Col. Los Adobes),
  * peso físico/volumétrico y modalidad (Envío a Domicilio vs Servicio Ocurre).
  */
 class SimulatedPaquetexpressQuoteProvider implements ShippingQuoteProvider
@@ -23,10 +23,15 @@ class SimulatedPaquetexpressQuoteProvider implements ShippingQuoteProvider
      * Cotiza el envío a un código postal destino según peso y dimensiones.
      *
      * @param  array<int, array<string, float|int>>  $packages
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
-    public function quote(string $destinationPostalCode, array $packages, string $deliveryVariant = 'domicilio'): array
-    {
+    public function quote(
+        string $destinationPostalCode,
+        array $packages,
+        string $deliveryVariant = 'domicilio',
+        array $options = []
+    ): array {
         $variant = in_array($deliveryVariant, ['domicilio', 'ocurre', 'pickup'], true)
             ? $deliveryVariant
             : 'domicilio';
@@ -34,15 +39,20 @@ class SimulatedPaquetexpressQuoteProvider implements ShippingQuoteProvider
         if ($variant === 'pickup') {
             return [
                 'valid' => true,
-                'postal_code' => '47600',
+                'postal_code' => '47656',
                 'delivery_variant' => 'pickup',
                 'carrier' => 'Matriz JC Autopartes (Mostrador)',
-                'zone_label' => 'Tepatitlán de Morelos, Jalisco',
+                'service_id' => 'PICKUP',
+                'service_name' => 'Recolección en Mostrador',
+                'zone_label' => 'Los Adobes, Tepatitlán de Morelos, Jalisco',
                 'billable_weight_kg' => 0.0,
                 'cost' => 0.0,
                 'formatted_cost' => '$0.00 MXN',
+                'tax_included' => true,
                 'estimated_days' => 'Entrega en mostrador el mismo día hábil',
                 'is_simulated' => true,
+                'extended_zone' => false,
+                'insurance_applied' => false,
                 'notice' => 'Recolección directa en tienda sin costo de paquetería.',
             ];
         }
@@ -70,13 +80,18 @@ class SimulatedPaquetexpressQuoteProvider implements ShippingQuoteProvider
             'postal_code' => $cleanCp,
             'delivery_variant' => $variant,
             'carrier' => 'Paquetexpress',
+            'service_id' => 'STD-T',
+            'service_name' => 'Standard',
             'zone_label' => $zoneLabel,
             'billable_weight_kg' => round($billableWeight, 2),
             'cost' => $cost,
             'formatted_cost' => '$' . number_format($cost, 2, '.', ',') . ' MXN',
+            'tax_included' => true,
             'estimated_days' => $estimatedDays,
             'is_simulated' => true,
-            'notice' => 'Tarifa de ejemplo estimada por zona y peso. El monto definitivo se confirmará al conectar la API de Paquetexpress.',
+            'extended_zone' => false,
+            'insurance_applied' => false,
+            'notice' => 'Tarifa de ejemplo estimada por zona y peso. El monto definitivo se confirmará al activar la API de Paquetexpress.',
         ];
     }
 

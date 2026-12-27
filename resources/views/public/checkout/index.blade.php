@@ -24,13 +24,17 @@
 
     $whatsappOrderLines = collect($items)->map(fn ($i) => "• {$i['quantity']}x {$i['title']} (SKU: {$i['sku']}) - {$i['formatted_line_subtotal']}")->implode("\n");
     $whatsappCheckoutText = "Hola JC Autopartes, quiero consultar o solicitar factura de mi pedido web:\n{$whatsappOrderLines}\nTotal: {$totalFormatted}";
-    $initialDeliveryChoice = match (old('delivery_variant')) {
+    $initialDeliveryChoice = $initialDeliveryVariant ?? match (old('delivery_variant')) {
         'pickup' => 'pickup',
         'ocurre' => 'ocurre',
         'domicilio' => 'domicilio',
         default => old('delivery_method') === 'pickup' ? 'pickup' : 'domicilio',
     };
-    $initialStep = $errors->any() ? 2 : 1;
+    $initialPostalCodeValue = old('shipping_postal_code', $initialPostalCode ?? '');
+    $initialColonyValue = old('shipping_neighborhood', $initialColonyName ?? '');
+    $hasServerErrors = $errors->any();
+    $cartSignatureValue = $cartSignature ?? '';
+    $initialStep = $hasServerErrors ? 2 : 1;
     $merchandiseTotal = round((float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0), 2);
 @endphp
 
@@ -55,7 +59,18 @@
     </div>
 
     <div
+        @input.debounce.250ms="saveDraft()"
+        @change="saveDraft()"
+        @keydown.escape.window="if (showExitModal) cancelExit()"
         x-data="{
+            draftKey: 'jc_checkout_draft_v1',
+            cartSignature: @js($cartSignatureValue),
+            hasServerErrors: @js($hasServerErrors),
+            isSubmitting: false,
+            allowNavigation: false,
+            showExitModal: false,
+            pendingExitUrl: null,
+            pendingExitForm: null,
             step: {{ $initialStep }},
             showSummary: {{ !empty($cart['coupon']) ? 'true' : 'false' }},
             deliveryChoice: @js($initialDeliveryChoice),
@@ -69,9 +84,9 @@
             customerName: @js(old('customer_name', '')),
             customerPhone: @js(old('customer_phone', '')),
             customerEmail: @js(old('customer_email', '')),
-            postalCode: @js(old('shipping_postal_code', '')),
+            postalCode: @js($initialPostalCodeValue),
             shippingAddress: @js(old('shipping_address', '')),
-            shippingNeighborhood: @js(old('shipping_neighborhood', '')),
+            shippingNeighborhood: @js($initialColonyValue),
             shippingCity: @js(old('shipping_city', '')),
             shippingState: @js(old('shipping_state', '')),
             shippingNotes: @js(old('shipping_notes', '')),
@@ -82,6 +97,217 @@
             billingCfdiUse: @js(old('billing_cfdi_use', 'G03')),
             billingPostalCode: @js(old('billing_postal_code', '')),
             formError: '',
+
+            init() {
+                this.restoreDraft();
+                if (this.deliveryChoice === 'pickup' && !this.shippingQuote) {
+                    this.shippingQuote = {
+                        valid: true,
+                        postal_code: '47656',
+                        delivery_variant: 'pickup',
+                        carrier: 'Matriz JC Autopartes (Mostrador)',
+                        zone_label: 'Los Adobes, Tepatitlán de Morelos, Jalisco',
+                        cost: 0,
+                        formatted_cost: '$0.00 MXN',
+                        tax_included: true,
+                        estimated_days: 'Entrega en mostrador el mismo día hábil',
+                        is_simulated: true,
+                        extended_zone: false,
+                        notice: 'Recolección directa en tienda sin costo de paquetería.'
+                    };
+                }
+                this.bindExitGuard();
+            },
+
+            saveDraft() {
+                try {
+                    sessionStorage.setItem(this.draftKey, JSON.stringify({
+                        cartSignature: this.cartSignature,
+                        step: this.step,
+                        deliveryChoice: this.deliveryChoice,
+                        paymentMethod: this.paymentMethod,
+                        customerName: this.customerName,
+                        customerPhone: this.customerPhone,
+                        customerEmail: this.customerEmail,
+                        postalCode: this.postalCode,
+                        shippingAddress: this.shippingAddress,
+                        shippingNeighborhood: this.shippingNeighborhood,
+                        shippingCity: this.shippingCity,
+                        shippingState: this.shippingState,
+                        shippingNotes: this.shippingNotes,
+                        requiresInvoice: this.requiresInvoice,
+                        billingRfc: this.billingRfc,
+                        billingName: this.billingName,
+                        billingTaxRegime: this.billingTaxRegime,
+                        billingCfdiUse: this.billingCfdiUse,
+                        billingPostalCode: this.billingPostalCode,
+                    }));
+                } catch (e) {
+                    // Ignorar si sessionStorage está restringido (modo privado)
+                }
+            },
+
+            async restoreDraft() {
+                if (this.hasServerErrors) {
+                    return;
+                }
+
+                let draft = null;
+                try {
+                    const raw = sessionStorage.getItem(this.draftKey);
+                    if (raw) {
+                        draft = JSON.parse(raw);
+                    }
+                } catch (e) {
+                    draft = null;
+                }
+
+                if (!draft || typeof draft !== 'object') {
+                    return;
+                }
+
+                const textFields = [
+                    'customerName',
+                    'customerPhone',
+                    'customerEmail',
+                    'shippingAddress',
+                    'shippingNeighborhood',
+                    'shippingCity',
+                    'shippingState',
+                    'shippingNotes',
+                    'billingRfc',
+                    'billingName',
+                    'billingTaxRegime',
+                    'billingCfdiUse',
+                    'billingPostalCode',
+                ];
+
+                textFields.forEach((field) => {
+                    if ((!this[field] || String(this[field]).trim() === '') && typeof draft[field] === 'string' && draft[field] !== '') {
+                        this[field] = draft[field];
+                    }
+                });
+
+                if (typeof draft.requiresInvoice === 'boolean') {
+                    this.requiresInvoice = draft.requiresInvoice;
+                }
+                if (draft.paymentMethod === 'cash_on_pickup' || draft.paymentMethod === 'mercadopago') {
+                    this.paymentMethod = draft.paymentMethod;
+                }
+
+                if ((!this.postalCode || !/^[0-9]{5}$/.test(this.postalCode.trim())) && typeof draft.postalCode === 'string' && /^[0-9]{5}$/.test(draft.postalCode.trim())) {
+                    this.postalCode = draft.postalCode.trim();
+                    if (['domicilio', 'ocurre', 'pickup'].includes(draft.deliveryChoice)) {
+                        this.deliveryChoice = draft.deliveryChoice;
+                    }
+                }
+
+                const savedStep = Number(draft.step || 1);
+                if (savedStep >= 2 && savedStep <= 3) {
+                    if (this.deliveryChoice === 'pickup' || this.hasValidQuote()) {
+                        this.step = savedStep;
+                    } else if (/^[0-9]{5}$/.test(this.postalCode.trim())) {
+                        const ok = await this.fetchShippingQuote();
+                        this.step = ok ? savedStep : 1;
+                    } else {
+                        this.step = 1;
+                    }
+                }
+
+                this.saveDraft();
+            },
+
+            shouldProtectNavigation() {
+                if (this.isSubmitting || this.allowNavigation) {
+                    return false;
+                }
+
+                return (
+                    this.step >= 2 ||
+                    (this.deliveryChoice !== 'pickup' && this.hasValidQuote()) ||
+                    this.customerName.trim() !== '' ||
+                    this.customerPhone.trim() !== '' ||
+                    this.customerEmail.trim() !== '' ||
+                    this.shippingAddress.trim() !== ''
+                );
+            },
+
+            bindExitGuard() {
+                document.addEventListener('click', (event) => {
+                    if (!this.shouldProtectNavigation() || event.defaultPrevented || event.button !== 0) {
+                        return;
+                    }
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                        return;
+                    }
+
+                    const link = event.target.closest('a[href]');
+                    if (!link) {
+                        return;
+                    }
+                    if (link.hasAttribute('download') || link.hasAttribute('data-allow-checkout-exit') || link.getAttribute('target') === '_blank') {
+                        return;
+                    }
+
+                    const rawHref = (link.getAttribute('href') || '').trim();
+                    if (rawHref === '' || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) {
+                        return;
+                    }
+
+                    try {
+                        const targetUrl = new URL(link.href, window.location.origin);
+                        if (targetUrl.origin === window.location.origin && targetUrl.pathname === window.location.pathname) {
+                            return;
+                        }
+                    } catch (e) {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    this.pendingExitForm = null;
+                    this.pendingExitUrl = link.href;
+                    this.showExitModal = true;
+                }, true);
+
+                document.addEventListener('submit', (event) => {
+                    if (!this.shouldProtectNavigation() || event.defaultPrevented) {
+                        return;
+                    }
+                    const form = event.target;
+                    if (!(form instanceof HTMLFormElement) || this.$el.contains(form)) {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    this.pendingExitUrl = null;
+                    this.pendingExitForm = form;
+                    this.showExitModal = true;
+                }, true);
+            },
+
+            cancelExit() {
+                this.showExitModal = false;
+                this.pendingExitUrl = null;
+                this.pendingExitForm = null;
+            },
+
+            confirmExit() {
+                const url = this.pendingExitUrl;
+                const form = this.pendingExitForm;
+                this.saveDraft();
+                this.allowNavigation = true;
+                this.showExitModal = false;
+                this.pendingExitUrl = null;
+                this.pendingExitForm = null;
+
+                if (form) {
+                    HTMLFormElement.prototype.submit.call(form);
+                    return;
+                }
+                if (url) {
+                    window.location.href = url;
+                }
+            },
 
             selectDelivery(choice) {
                 this.deliveryChoice = choice;
@@ -99,16 +325,19 @@
                 if (choice === 'pickup') {
                     this.shippingQuote = {
                         valid: true,
-                        postal_code: '47600',
+                        postal_code: '47656',
                         delivery_variant: 'pickup',
                         carrier: 'Matriz JC Autopartes (Mostrador)',
-                        zone_label: 'Tepatitlán de Morelos, Jalisco',
+                        zone_label: 'Los Adobes, Tepatitlán de Morelos, Jalisco',
                         cost: 0,
                         formatted_cost: '$0.00 MXN',
+                        tax_included: true,
                         estimated_days: 'Entrega en mostrador el mismo día hábil',
                         is_simulated: true,
+                        extended_zone: false,
                         notice: 'Recolección directa en tienda sin costo de paquetería.'
                     };
+                    this.saveDraft();
                     return;
                 }
 
@@ -116,6 +345,7 @@
                     this.fetchShippingQuote();
                 } else {
                     this.shippingQuote = null;
+                    this.saveDraft();
                 }
             },
 
@@ -141,7 +371,7 @@
             },
 
             taxableBase() {
-                return Math.max(0, Number(this.merchandiseTotal || 0) + this.shippingCost());
+                return Math.max(0, Number(this.merchandiseTotal || 0));
             },
 
             taxAmount() {
@@ -161,7 +391,7 @@
             },
 
             formattedGrandTotal() {
-                return this.formatMxn(this.taxableBase() + this.taxAmount());
+                return this.formatMxn(this.taxableBase() + this.taxAmount() + this.shippingCost());
             },
 
             async fetchShippingQuote() {
@@ -192,7 +422,9 @@
                         },
                         body: JSON.stringify({
                             postal_code: cleanCp,
+                            colony_name: (this.shippingNeighborhood && this.shippingNeighborhood.trim() !== 'Servicio Ocurre') ? this.shippingNeighborhood.trim() : '',
                             delivery_variant: this.deliveryChoice,
+                            requires_invoice: this.requiresInvoice,
                         }),
                     });
 
@@ -205,6 +437,7 @@
                     }
 
                     this.shippingQuote = data.quote;
+                    this.saveDraft();
                     return true;
                 } catch (e) {
                     this.quoteError = 'Error de conexión al validar el Código Postal. Intenta nuevamente.';
@@ -222,6 +455,7 @@
                     }
                 }
                 this.step = 2;
+                this.saveDraft();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             },
 
@@ -298,6 +532,7 @@
                     }
                 }
                 this.step = target;
+                this.saveDraft();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             },
 
@@ -305,8 +540,13 @@
                 if (!this.validateStep2()) {
                     event.preventDefault();
                     this.step = 2;
+                    this.saveDraft();
                     window.scrollTo({ top: 0, behavior: 'smooth' });
+                    return;
                 }
+                this.saveDraft();
+                this.isSubmitting = true;
+                this.allowNavigation = true;
             }
         }"
         class="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6"
@@ -351,9 +591,17 @@
                         </svg>
                     </span>
                 </div>
-                <span class="text-base sm:text-lg font-black text-dark whitespace-nowrap" x-text="formattedGrandTotal()">
-                    {{ $totalFormatted }}
-                </span>
+                <div class="text-right shrink-0">
+                    <span class="block text-base sm:text-lg font-black text-dark whitespace-nowrap" x-text="formattedGrandTotal()">
+                        {{ $totalFormatted }}
+                    </span>
+                    <span
+                        x-cloak
+                        x-show="deliveryChoice !== 'pickup' && hasValidQuote()"
+                        class="block text-[11px] font-semibold text-gray-500 whitespace-nowrap"
+                        x-text="'Incluye envío: ' + (shippingQuote?.formatted_cost || '')"
+                    ></span>
+                </div>
             </button>
 
             <!-- Cajón Desplegable de Artículos y Cupón -->
@@ -373,6 +621,41 @@
                     @endforeach
                 </ul>
 
+                <!-- Desglose del pedido (Refacciones, Cupón, Envío, IVA y Total) -->
+                <div class="pt-3 border-t border-border space-y-1.5 text-xs sm:text-sm">
+                    <div class="flex justify-between gap-4 text-gray-600">
+                        <span>Subtotal refacciones (sin IVA)</span>
+                        <span class="font-semibold text-dark whitespace-nowrap">{{ $cart['formattedSubtotal'] }}</span>
+                    </div>
+
+                    @if(!empty($cart['coupon']))
+                        <div class="flex justify-between gap-4 text-emerald-700 font-semibold">
+                            <span>Cupón ({{ $cart['coupon']['code'] }})</span>
+                            <span class="whitespace-nowrap">-{{ $cart['formattedDiscount'] }}</span>
+                        </div>
+                    @endif
+
+                    <div class="flex justify-between gap-4 text-gray-600">
+                        <span>
+                            Envío (<span x-text="deliveryLabel()"></span><span x-cloak x-show="deliveryChoice !== 'pickup' && hasValidQuote()" x-text="' · C.P. ' + postalCode.trim()"></span>)
+                        </span>
+                        <span
+                            class="font-semibold text-dark whitespace-nowrap"
+                            x-text="deliveryChoice === 'pickup' ? '$0.00 MXN (Mostrador)' : (hasValidQuote() ? shippingQuote.formatted_cost : 'Por cotizar con C.P.')"
+                        ></span>
+                    </div>
+
+                    <div x-cloak x-show="requiresInvoice" class="flex justify-between gap-4 text-gray-600">
+                        <span>IVA (16% — Facturación sobre refacciones)</span>
+                        <span class="font-semibold text-dark whitespace-nowrap" x-text="formattedTaxAmount()">$0.00 MXN</span>
+                    </div>
+
+                    <div class="flex justify-between items-baseline gap-4 pt-2 border-t border-border/80 font-black text-dark">
+                        <span>Total</span>
+                        <span class="text-base text-primary whitespace-nowrap" x-text="formattedGrandTotal()">{{ $totalFormatted }}</span>
+                    </div>
+                </div>
+
                 <!-- Cupón de Descuento dentro del Resumen Colapsable -->
                 <div class="pt-3 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     @if(!empty($cart['coupon']))
@@ -380,14 +663,14 @@
                             <span class="text-xs font-bold text-emerald-800">
                                 Cupón <span class="font-mono">{{ $cart['coupon']['code'] }}</span> aplicado (-{{ $cart['formattedDiscount'] }})
                             </span>
-                            <form action="{{ route('cart.coupon.remove') }}" method="POST">
+                            <form action="{{ route('cart.coupon.remove') }}" method="POST" @submit="saveDraft(); allowNavigation = true">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit" class="text-xs font-bold text-rose-600 hover:underline">Quitar</button>
                             </form>
                         </div>
                     @else
-                        <form action="{{ route('cart.coupon.apply') }}" method="POST" class="flex items-center gap-2 w-full sm:max-w-xs">
+                        <form action="{{ route('cart.coupon.apply') }}" method="POST" @submit="saveDraft(); allowNavigation = true" class="flex items-center gap-2 w-full sm:max-w-xs">
                             @csrf
                             <input
                                 type="text"
@@ -564,7 +847,7 @@
                                     maxlength="5"
                                     x-model="postalCode"
                                     @keydown.enter.prevent="fetchShippingQuote()"
-                                    placeholder="Ej. 47600 o 44100"
+                                    placeholder="Ej. 47656 o 44100"
                                     class="sm:w-48 rounded-base border border-border bg-white px-3.5 py-2.5 text-sm font-bold text-dark tracking-wider focus:border-primary focus:ring-1 focus:ring-primary"
                                 >
                                 <button
@@ -586,9 +869,19 @@
 
                     <div x-cloak x-show="hasValidQuote()" class="bg-white border border-emerald-200 rounded-base p-4 space-y-2">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex items-center gap-2">
-                                <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[11px] font-black uppercase">
-                                    Ejemplo Paquetexpress
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span
+                                    :class="shippingQuote?.is_simulated ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'"
+                                    class="px-2 py-0.5 rounded text-[11px] font-black uppercase"
+                                    x-text="shippingQuote?.is_simulated ? 'Ejemplo Paquetexpress' : 'Paquetexpress Oficial'"
+                                >
+                                    Paquetexpress
+                                </span>
+                                <span
+                                    x-show="shippingQuote?.extended_zone"
+                                    class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px] font-bold uppercase"
+                                >
+                                    Zona Extendida
                                 </span>
                                 <span class="text-xs font-bold text-dark" x-text="shippingQuote?.zone_label"></span>
                             </div>
@@ -715,7 +1008,7 @@
                                 maxlength="5"
                                 x-model="postalCode"
                                 @input="if (postalCode.replace(/\D/g, '').length === 5) fetchShippingQuote()"
-                                placeholder="Ej. 47600"
+                                placeholder="Ej. 47656"
                                 class="w-full rounded-base border @error('shipping_postal_code') border-red-500 @else border-border @enderror bg-surface px-3.5 py-2.5 text-sm font-bold text-dark focus:border-primary focus:bg-white focus:ring-1 focus:ring-primary"
                             >
                             @error('shipping_postal_code')
@@ -808,7 +1101,7 @@
                     <p class="text-xs text-gray-500">{{ $hoursWeekdays }} · {{ $hoursSaturday }}</p>
                 </div>
 
-                <!-- Bloque C: Facturación Opcional (+16% IVA sobre productos y envío) -->
+                <!-- Bloque C: Facturación Opcional (+16% IVA sobre refacciones; envío ya incluye tarifa final) -->
                 <div class="pt-4 border-t border-border space-y-4">
                     <label class="flex items-start gap-3 p-3.5 rounded-base border border-border bg-surface/70 hover:border-primary/60 transition-colors cursor-pointer">
                         <input
@@ -821,7 +1114,7 @@
                         <div class="text-xs sm:text-sm">
                             <span class="font-extrabold text-dark block">Requiero factura (+16% IVA)</span>
                             <span class="text-xs text-gray-600 block mt-0.5">
-                                Los precios publicados no incluyen IVA. Si requieres CFDI, marca esta casilla para agregar el 16% de IVA sobre refacciones y envío.
+                                Los precios de las refacciones no incluyen IVA. Si requieres CFDI, marca esta casilla para agregar el 16% de IVA sobre las refacciones (el envío ya muestra la tarifa final de paquetería).
                             </span>
                         </div>
                     </label>
@@ -854,7 +1147,7 @@
                                     name="billing_postal_code"
                                     x-model="billingPostalCode"
                                     maxlength="5"
-                                    placeholder="Ej. 47600"
+                                    placeholder="Ej. 47656"
                                     class="w-full rounded-base border @error('billing_postal_code') border-red-500 @else border-border @enderror bg-surface px-3.5 py-2.5 text-sm font-mono text-dark focus:border-primary focus:bg-white"
                                 >
                                 @error('billing_postal_code')
@@ -984,7 +1277,7 @@
                     </div>
 
                     <div x-cloak x-show="requiresInvoice" class="flex justify-between text-gray-700 font-semibold">
-                        <span>IVA (16% — Facturación sobre piezas y envío)</span>
+                        <span>IVA (16% — Facturación sobre refacciones)</span>
                         <span class="font-bold text-dark" x-text="formattedTaxAmount()">$0.00 MXN</span>
                     </div>
 
@@ -1103,5 +1396,52 @@
                 </div>
             </section>
         </form>
+
+        <!-- Modal de Retención / Confirmación al Intentar Salir del Checkout -->
+        <div
+            x-cloak
+            x-show="showExitModal"
+            x-transition.opacity
+            class="fixed inset-0 z-50 flex items-center justify-center bg-dark/65 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="checkout-exit-title"
+            @click.self="cancelExit()"
+        >
+            <div class="bg-white rounded-card border border-border shadow-2xl max-w-md w-full p-6 sm:p-7 space-y-5">
+                <div class="flex items-start gap-3.5">
+                    <div class="w-11 h-11 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                        <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0 3.75h.008M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                        </svg>
+                    </div>
+                    <div class="space-y-1.5">
+                        <h3 id="checkout-exit-title" class="text-lg font-black text-dark leading-snug">
+                            ¡Espera! Tu pedido está casi listo
+                        </h3>
+                        <p class="text-sm text-gray-600 leading-relaxed">
+                            Algunas refacciones son piezas únicas en inventario. ¿Seguro que deseas salir de tu compra?
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2 border-t border-border">
+                    <button
+                        type="button"
+                        @click="confirmExit()"
+                        class="w-full sm:w-auto px-4 py-2.5 rounded-base border border-border bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                    >
+                        Salir por ahora
+                    </button>
+                    <button
+                        type="button"
+                        @click="cancelExit()"
+                        class="w-full sm:w-auto px-5 py-2.5 rounded-base bg-primary hover:bg-primary-hover text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-sm transition-colors cursor-pointer"
+                    >
+                        Continuar con mi compra
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 @endsection

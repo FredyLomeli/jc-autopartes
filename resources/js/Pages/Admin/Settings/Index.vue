@@ -76,6 +76,20 @@ const props = defineProps({
             within_business_hours: true,
         }),
     },
+    paquetexpressStatus: {
+        type: Object,
+        default: () => ({
+            mode: 'simulated',
+            env: 'qa',
+            is_simulated: true,
+            base_url: 'https://qaglp.paquetexpress.com.mx',
+            origin_zip: '47656',
+            origin_colony: 'LOS ADOBES',
+            insurance_enabled: false,
+            has_quoter_credentials: false,
+            has_rad_credentials: false,
+        }),
+    },
 });
 
 const activeTab = ref('general');
@@ -296,6 +310,59 @@ const copyWhatsappWebhook = async () => {
         whatsappWebhookCopied.value = false;
     }
 };
+
+const pqxTestForm = ref({
+    postal_code: '44100',
+    colony_name: 'CENTRO',
+    delivery_variant: 'domicilio',
+    weight_kg: 10,
+    length_cm: 40,
+    width_cm: 30,
+    height_cm: 25,
+    declared_value: 2500,
+    insurance_enabled: false,
+    env: props.paquetexpressStatus?.env || 'qa',
+});
+const pqxTestLoading = ref(false);
+const pqxTestResult = ref(null);
+const pqxTestError = ref('');
+
+const runPaquetexpressTestQuote = async () => {
+    pqxTestLoading.value = true;
+    pqxTestResult.value = null;
+    pqxTestError.value = '';
+
+    try {
+        const { data } = await window.axios.post(
+            route('admin.settings.paquetexpress.test-quote'),
+            {
+                ...pqxTestForm.value,
+                insurance_enabled: Boolean(pqxTestForm.value.insurance_enabled),
+            }
+        );
+
+        if (data?.ok) {
+            pqxTestResult.value = data.quote;
+        } else {
+            pqxTestError.value = data?.message || 'No fue posible obtener cotización de Paquetexpress.';
+        }
+    } catch (error) {
+        const resData = error?.response?.data;
+        if (resData?.errors) {
+            const firstErr = Object.values(resData.errors)[0];
+            pqxTestError.value = Array.isArray(firstErr) ? firstErr[0] : String(firstErr);
+        } else {
+            pqxTestError.value = resData?.message || 'Error al consultar el endpoint de cotización de Paquetexpress.';
+        }
+    } finally {
+        pqxTestLoading.value = false;
+    }
+};
+
+const formatMxn = (value) => {
+    const num = Number(value || 0);
+    return '$' + num.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MXN';
+};
 </script>
 
 <template>
@@ -382,6 +449,16 @@ const copyWhatsappWebhook = async () => {
                     class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
                 >
                     Mercado Pago y MSI
+                </button>
+                <button
+                    type="button"
+                    @click="activeTab = 'shipping'"
+                    :class="activeTab === 'shipping'
+                        ? 'bg-primary/15 sm:bg-transparent border-primary text-dark font-extrabold'
+                        : 'bg-white sm:bg-transparent border-border sm:border-transparent text-gray-600 hover:text-dark hover:border-gray-300 font-medium'"
+                    class="py-2 px-3 sm:py-3 sm:px-4 text-xs sm:text-sm rounded-base sm:rounded-none border sm:border-0 sm:border-b-2 transition whitespace-nowrap cursor-pointer"
+                >
+                    Envíos y Paquetexpress
                 </button>
                 <button
                     type="button"
@@ -1220,6 +1297,263 @@ const copyWhatsappWebhook = async () => {
                     >
                         Desvincular Cuenta MP
                     </button>
+                </div>
+            </div>
+
+            <!-- INTEGRACIÓN ENVÍOS Y PAQUETEXPRESS API -->
+            <div v-show="activeTab === 'shipping'" class="bg-white rounded-base border border-gray-200 p-6 shadow-sm space-y-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+                    <div>
+                        <h2 class="text-base font-bold text-dark">Envíos y API de Paquetexpress</h2>
+                        <p class="text-xs text-gray-500">
+                            Controla el cotizador del checkout (Simulado vs API REST v2 oficial), el ambiente, el domicilio origen y el seguro de mercancía.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <span
+                            :class="!paquetexpressStatus.is_simulated ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ !paquetexpressStatus.is_simulated
+                                ? `Paquetexpress En Vivo (${paquetexpressStatus.env === 'production' ? 'Producción' : 'QA'})`
+                                : 'Modo Simulado Activo' }}
+                        </span>
+                        <span
+                            :class="form.settings.paquetexpress_insurance_enabled === '1' ? 'bg-sky-100 text-sky-800' : 'bg-gray-100 text-gray-700'"
+                            class="px-2.5 py-1 rounded-full text-xs font-bold"
+                        >
+                            {{ form.settings.paquetexpress_insurance_enabled === '1' ? 'Seguro: Activo (A)' : 'Seguro: Desactivado (N)' }}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                        <label for="pqx-mode" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Modo de Operación
+                        </label>
+                        <select
+                            id="pqx-mode"
+                            v-model="form.settings.shipping_mode"
+                            class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                        >
+                            <option value="simulated">Simulado (Estimación local)</option>
+                            <option value="paquetexpress">Paquetexpress API (Real)</option>
+                        </select>
+                        <p class="text-[11px] text-gray-500 mt-1">
+                            Si faltan credenciales en <code>.env</code>, el checkout permanece seguro en modo simulado.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label for="pqx-env" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Ambiente Paquetexpress
+                        </label>
+                        <select
+                            id="pqx-env"
+                            v-model="form.settings.paquetexpress_env"
+                            class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                        >
+                            <option value="qa">QA / Pruebas (qaglp)</option>
+                            <option value="production">Producción (cc)</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="pqx-origin-zip" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            C.P. Origen (Matriz)
+                        </label>
+                        <input
+                            id="pqx-origin-zip"
+                            v-model="form.settings.paquetexpress_origin_zip"
+                            type="text"
+                            maxlength="5"
+                            placeholder="47656"
+                            class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+
+                    <div>
+                        <label for="pqx-origin-colony" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                            Colonia Origen
+                        </label>
+                        <input
+                            id="pqx-origin-colony"
+                            v-model="form.settings.paquetexpress_origin_colony"
+                            type="text"
+                            placeholder="LOS ADOBES"
+                            class="w-full rounded-base border-gray-300 text-sm uppercase focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                </div>
+
+                <!-- Toggle Seguro de Mercancía -->
+                <label class="flex items-start gap-3 p-4 rounded-base border border-gray-200 bg-surface/70 hover:border-primary/60 transition cursor-pointer">
+                    <input
+                        v-model="form.settings.paquetexpress_insurance_enabled"
+                        type="checkbox"
+                        true-value="1"
+                        false-value="0"
+                        class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary"
+                    />
+                    <div class="text-xs space-y-0.5">
+                        <span class="font-extrabold text-dark block">
+                            Incluir Seguro de Cobertura Amplia en cotizaciones (<code>invType = A</code>)
+                        </span>
+                        <span class="text-gray-600 block">
+                            Desactivado por defecto (<code>N</code>). Cuando lo actives, se declarará el subtotal del carrito para cotizar el seguro dentro del costo final del envío. Confirma antes con tu ejecutivo si el convenio cubre autopartes usadas.
+                        </span>
+                    </div>
+                </label>
+
+                <!-- Estado de credenciales en .env (sin mostrar secretos) -->
+                <div class="rounded-base bg-surface border border-border p-4 text-xs space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold uppercase text-gray-500">Estado de Credenciales en Servidor (<code>.env</code>)</span>
+                        <code class="text-[11px] text-gray-700 font-mono break-all">{{ paquetexpressStatus.base_url }}</code>
+                    </div>
+                    <div class="flex flex-wrap gap-4 pt-1 border-t border-border/70">
+                        <span>
+                            Cotizador (<code>getQuotation</code>):
+                            <strong :class="paquetexpressStatus.has_quoter_credentials ? 'text-emerald-700' : 'text-amber-700'">
+                                {{ paquetexpressStatus.has_quoter_credentials ? 'Configurado' : 'Pendiente' }}
+                            </strong>
+                        </span>
+                        <span>
+                            RAD / Guías / ZPL / Trazabilidad (Slice D3):
+                            <strong :class="paquetexpressStatus.has_rad_credentials ? 'text-emerald-700' : 'text-amber-700'">
+                                {{ paquetexpressStatus.has_rad_credentials ? 'Configurado' : 'Pendiente' }}
+                            </strong>
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-gray-500 pt-1">
+                        Variables esperadas en <code>.env</code>: <code>PAQUETEXPRESS_QUOTER_USER</code>, <code>PAQUETEXPRESS_QUOTER_PASSWORD</code>, <code>PAQUETEXPRESS_QUOTER_TYPE</code>, <code>PAQUETEXPRESS_QUOTER_TOKEN</code>, <code>PAQUETEXPRESS_RAD_USER</code>, <code>PAQUETEXPRESS_RAD_PASSWORD_BASE64</code>, <code>PAQUETEXPRESS_CLIENT_ID</code>.
+                    </p>
+                </div>
+
+                <div class="flex justify-end">
+                    <button
+                        type="button"
+                        @click="submit"
+                        :disabled="form.processing"
+                        class="px-5 py-2.5 bg-primary hover:bg-primary-dark text-dark font-bold text-xs sm:text-sm rounded-base shadow-sm transition disabled:opacity-50"
+                    >
+                        {{ form.processing ? 'Guardando...' : 'Guardar Configuración Paquetexpress' }}
+                    </button>
+                </div>
+
+                <!-- Probador en vivo de Cotización Paquetexpress -->
+                <div class="pt-5 border-t border-gray-200 space-y-4">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-dark">Probar Cotización Real (QA / Producción)</h3>
+                        <p class="text-xs text-gray-500">
+                            Consulta directamente la API de Paquetexpress sin cambiar el modo activo del sitio público y sin caché.
+                        </p>
+                    </div>
+
+                    <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">C.P. Destino</label>
+                            <input
+                                v-model="pqxTestForm.postal_code"
+                                type="text"
+                                maxlength="5"
+                                class="w-full rounded-base border-gray-300 text-xs font-mono"
+                            />
+                        </div>
+                        <div class="col-span-2 sm:col-span-1 lg:col-span-2">
+                            <label class="block font-bold text-gray-700 mb-1">Colonia Destino</label>
+                            <input
+                                v-model="pqxTestForm.colony_name"
+                                type="text"
+                                class="w-full rounded-base border-gray-300 text-xs uppercase"
+                            />
+                        </div>
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">Modalidad</label>
+                            <select v-model="pqxTestForm.delivery_variant" class="w-full rounded-base border-gray-300 text-xs">
+                                <option value="domicilio">Domicilio</option>
+                                <option value="ocurre">Ocurre</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">Peso (kg)</label>
+                            <input v-model.number="pqxTestForm.weight_kg" type="number" step="0.1" min="0.1" class="w-full rounded-base border-gray-300 text-xs" />
+                        </div>
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">Largo (cm)</label>
+                            <input v-model.number="pqxTestForm.length_cm" type="number" step="1" min="1" class="w-full rounded-base border-gray-300 text-xs" />
+                        </div>
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">Ancho (cm)</label>
+                            <input v-model.number="pqxTestForm.width_cm" type="number" step="1" min="1" class="w-full rounded-base border-gray-300 text-xs" />
+                        </div>
+                        <div>
+                            <label class="block font-bold text-gray-700 mb-1">Alto (cm)</label>
+                            <input v-model.number="pqxTestForm.height_cm" type="number" step="1" min="1" class="w-full rounded-base border-gray-300 text-xs" />
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-end justify-between gap-3">
+                        <div class="flex flex-wrap items-center gap-4 text-xs">
+                            <div class="w-36">
+                                <label class="block font-bold text-gray-700 mb-1">Valor declarado ($)</label>
+                                <input v-model.number="pqxTestForm.declared_value" type="number" step="1" min="0" class="w-full rounded-base border-gray-300 text-xs" />
+                            </div>
+                            <div class="w-36">
+                                <label class="block font-bold text-gray-700 mb-1">Ambiente prueba</label>
+                                <select v-model="pqxTestForm.env" class="w-full rounded-base border-gray-300 text-xs">
+                                    <option value="qa">QA</option>
+                                    <option value="production">Producción</option>
+                                </select>
+                            </div>
+                            <label class="inline-flex items-center gap-2 pt-4 font-bold text-dark cursor-pointer">
+                                <input v-model="pqxTestForm.insurance_enabled" type="checkbox" class="rounded border-gray-300 text-primary focus:ring-primary" />
+                                <span>Probar con seguro (A)</span>
+                            </label>
+                        </div>
+
+                        <button
+                            type="button"
+                            @click="runPaquetexpressTestQuote"
+                            :disabled="pqxTestLoading"
+                            class="px-4 py-2 bg-dark hover:bg-gray-800 text-white font-bold text-xs rounded-base transition disabled:opacity-60 cursor-pointer"
+                        >
+                            {{ pqxTestLoading ? 'Consultando Paquetexpress...' : 'Probar Cotización Real' }}
+                        </button>
+                    </div>
+
+                    <div v-if="pqxTestError" class="rounded-base border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800 font-semibold">
+                        {{ pqxTestError }}
+                    </div>
+
+                    <div v-if="pqxTestResult" class="rounded-base border border-emerald-200 bg-emerald-50/50 p-4 space-y-3 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black uppercase text-[11px]">
+                                    {{ pqxTestResult.service_id }} · {{ pqxTestResult.environment?.toUpperCase() }}
+                                </span>
+                                <span v-if="pqxTestResult.extended_zone" class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold uppercase text-[11px]">
+                                    Zona Extendida
+                                </span>
+                                <span class="font-bold text-dark">{{ pqxTestResult.zone_label }}</span>
+                            </div>
+                            <span class="text-lg font-black text-primary">{{ pqxTestResult.formatted_cost }}</span>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white rounded-base border border-emerald-100 p-3">
+                            <div><span class="block text-gray-500">Flete</span><strong>{{ formatMxn(pqxTestResult.breakdown?.freight) }}</strong></div>
+                            <div><span class="block text-gray-500">Servicios (RAD/EAD)</span><strong>{{ formatMxn(pqxTestResult.breakdown?.services) }}</strong></div>
+                            <div><span class="block text-gray-500">Seguro</span><strong>{{ formatMxn(pqxTestResult.breakdown?.insurance) }}</strong></div>
+                            <div><span class="block text-gray-500">Subtotal sin IVA</span><strong>{{ formatMxn(pqxTestResult.breakdown?.subtotal) }}</strong></div>
+                            <div><span class="block text-gray-500">IVA 16%</span><strong>{{ formatMxn(pqxTestResult.breakdown?.tax) }}</strong></div>
+                            <div><span class="block text-gray-500">Retención 4%</span><strong>-{{ formatMxn(pqxTestResult.breakdown?.tax_retention) }}</strong></div>
+                            <div><span class="block text-gray-500">Tarifa / Slab</span><strong class="font-mono">{{ pqxTestResult.breakdown?.slab_no || '—' }} ({{ pqxTestResult.breakdown?.agreement ? 'Convenio' : 'Lista' }})</strong></div>
+                            <div><span class="block text-gray-500">Promesa / Latencia</span><strong>{{ pqxTestResult.estimated_days }} <span v-if="pqxTestResult.breakdown?.latency" class="text-gray-400 font-normal">({{ pqxTestResult.breakdown.latency }})</span></strong></div>
+                        </div>
+
+                        <p class="text-[11px] text-gray-600">{{ pqxTestResult.notice }}</p>
+                    </div>
                 </div>
             </div>
 

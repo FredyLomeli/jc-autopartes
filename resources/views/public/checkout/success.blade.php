@@ -193,4 +193,9 @@
             </div>
         </div>
     </div>
+    <script>
+        try {
+            sessionStorage.removeItem('jc_checkout_draft_v1');
+        } catch (e) {}
+    </script>
 @endsection

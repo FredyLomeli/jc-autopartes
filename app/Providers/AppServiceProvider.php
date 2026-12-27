@@ -32,7 +32,7 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(
             \App\Contracts\ShippingQuoteProvider::class,
-            \App\Services\Shipping\SimulatedPaquetexpressQuoteProvider::class
+            \App\Services\Shipping\ShippingQuoteManager::class
         );
 
         $this->app->bind(

@@ -10,6 +10,8 @@ use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\Payments\MercadoPagoOAuthService;
 use App\Services\PriceService;
+use App\Services\Shipping\PaquetexpressQuoteProvider;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -78,6 +80,13 @@ class SettingController extends Controller
         $settings[CompanySettingService::KEY_WHATSAPP_SAT_END] = $whatsappHours['sat_end'];
         $settings[CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_MESSAGE] = $whatsappHours['message'];
 
+        $pqxConfig = $this->settingService->getPaquetexpressConfig();
+        $settings[CompanySettingService::KEY_SHIPPING_MODE] = $pqxConfig['mode'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ENV] = $pqxConfig['env'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP] = $pqxConfig['origin_zip'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY] = $pqxConfig['origin_colony'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED] = $pqxConfig['insurance_enabled'] ? '1' : '0';
+
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
 
@@ -125,6 +134,17 @@ class SettingController extends Controller
                 'webhook_url' => $whatsappConfig['webhook_url'],
                 'within_business_hours' => $this->settingService->isWithinWhatsAppBusinessHours(),
             ],
+            'paquetexpressStatus' => [
+                'mode' => $pqxConfig['mode'],
+                'env' => $pqxConfig['env'],
+                'is_simulated' => $pqxConfig['is_simulated'],
+                'base_url' => $pqxConfig['base_url'],
+                'origin_zip' => $pqxConfig['origin_zip'],
+                'origin_colony' => $pqxConfig['origin_colony'],
+                'insurance_enabled' => $pqxConfig['insurance_enabled'],
+                'has_quoter_credentials' => $pqxConfig['has_quoter_credentials'],
+                'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
+            ],
         ]);
     }
 
@@ -162,6 +182,11 @@ class SettingController extends Controller
             'settings.' . CompanySettingService::KEY_WHATSAPP_HOURS_END => ['nullable', 'date_format:H:i'],
             'settings.' . CompanySettingService::KEY_WHATSAPP_SAT_END => ['nullable', 'date_format:H:i'],
             'settings.' . CompanySettingService::KEY_WHATSAPP_AFTER_HOURS_MESSAGE => ['nullable', 'string', 'max:1200'],
+            'settings.' . CompanySettingService::KEY_SHIPPING_MODE => ['nullable', 'in:simulated,paquetexpress'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ENV => ['nullable', 'in:qa,production'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP => ['nullable', 'regex:/^[0-9]{5}$/'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY => ['nullable', 'string', 'max:80'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['nullable'],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -242,6 +267,7 @@ class SettingController extends Controller
         }
 
         $this->persistWhatsAppSettings($settings);
+        $this->persistPaquetexpressSettings($settings);
 
         $this->settingService->updateMany($settings);
 
@@ -282,6 +308,102 @@ class SettingController extends Controller
 
             unset($settings[$key]);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     */
+    private function persistPaquetexpressSettings(array &$settings): void
+    {
+        $defs = [
+            CompanySettingService::KEY_SHIPPING_MODE => ['string', 'Modo de operación de envíos (simulado / Paquetexpress)'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ENV => ['string', 'Ambiente API Paquetexpress (qa / production)'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP => ['string', 'Código Postal de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY => ['string', 'Colonia de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['boolean', 'Activar seguro de cobertura amplia en Paquetexpress'],
+        ];
+
+        foreach ($defs as $key => [$type, $label]) {
+            if (! array_key_exists($key, $settings)) {
+                continue;
+            }
+
+            if ($key === CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED) {
+                $val = filter_var($settings[$key], FILTER_VALIDATE_BOOL) ? '1' : '0';
+            } elseif ($key === CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY) {
+                $val = mb_strtoupper(trim((string) ($settings[$key] ?? '')));
+            } else {
+                $val = trim((string) ($settings[$key] ?? ''));
+            }
+
+            $this->settingService->set($key, $val, [
+                'group' => 'shipping',
+                'type' => $type,
+                'label' => $label,
+            ]);
+
+            unset($settings[$key]);
+        }
+    }
+
+    /**
+     * Prueba una cotización directa contra Paquetexpress (QA o Producción) sin alterar el modo público.
+     */
+    public function testPaquetexpressQuote(Request $request, PaquetexpressQuoteProvider $provider): JsonResponse
+    {
+        $validated = $request->validate([
+            'postal_code' => ['required', 'regex:/^[0-9]{5}$/'],
+            'colony_name' => ['nullable', 'string', 'max:80'],
+            'delivery_variant' => ['required', 'in:domicilio,ocurre'],
+            'weight_kg' => ['required', 'numeric', 'min:0.1', 'max:2000'],
+            'length_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'width_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'height_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'declared_value' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
+            'insurance_enabled' => ['nullable', 'boolean'],
+            'env' => ['nullable', 'in:qa,production'],
+        ], [
+            'postal_code.required' => 'Ingresa un Código Postal destino de 5 dígitos.',
+            'postal_code.regex' => 'El Código Postal destino debe tener exactamente 5 dígitos numéricos.',
+        ]);
+
+        $options = [
+            'colony_name' => (string) ($validated['colony_name'] ?? 'CENTRO'),
+            'declared_value' => (float) ($validated['declared_value'] ?? 0.0),
+            'insurance_enabled' => filter_var($validated['insurance_enabled'] ?? false, FILTER_VALIDATE_BOOL),
+            'bypass_cache' => true,
+        ];
+
+        if (! empty($validated['env'])) {
+            $options['env'] = (string) $validated['env'];
+        }
+
+        $quote = $provider->quote(
+            (string) $validated['postal_code'],
+            [[
+                'quantity' => 1,
+                'weight_kg' => (float) $validated['weight_kg'],
+                'length_cm' => (float) $validated['length_cm'],
+                'width_cm' => (float) $validated['width_cm'],
+                'height_cm' => (float) $validated['height_cm'],
+            ]],
+            (string) $validated['delivery_variant'],
+            $options
+        );
+
+        if (empty($quote['valid'])) {
+            return response()->json([
+                'ok' => false,
+                'message' => $quote['message'] ?? 'No fue posible obtener cotización de Paquetexpress.',
+                'error_code' => $quote['error_code'] ?? null,
+                'api_messages' => $quote['api_messages'] ?? [],
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'quote' => $quote,
+        ]);
     }
 
     /**

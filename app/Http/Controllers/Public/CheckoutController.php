@@ -22,6 +22,8 @@ use Throwable;
 
 class CheckoutController extends Controller
 {
+    private const SHIPPING_STATE_SESSION_KEY = 'checkout.shipping_state';
+
     private readonly ShippingQuoteProvider $shippingQuoteProvider;
 
     public function __construct(
@@ -43,22 +45,48 @@ class CheckoutController extends Controller
                 ->with('error', 'Agrega al menos una refacción al carrito antes de pasar al checkout.');
         }
 
+        $cartSignature = $this->buildCartSignature($cart);
+        $savedState = session(self::SHIPPING_STATE_SESSION_KEY);
+        if (is_array($savedState) && ($savedState['cart_signature'] ?? null) !== $cartSignature) {
+            session()->forget(self::SHIPPING_STATE_SESSION_KEY);
+            $savedState = null;
+        }
+
         $initialQuote = null;
         $oldPostalCode = old('shipping_postal_code');
         $oldVariant = old('delivery_variant');
+        $savedVariant = is_array($savedState) ? ($savedState['delivery_variant'] ?? null) : null;
         $variant = in_array($oldVariant, ['domicilio', 'ocurre', 'pickup'], true)
             ? $oldVariant
-            : (old('delivery_method') === Order::DELIVERY_PICKUP ? 'pickup' : 'domicilio');
+            : (old('delivery_method') === Order::DELIVERY_PICKUP
+                ? 'pickup'
+                : (in_array($savedVariant, ['domicilio', 'ocurre', 'pickup'], true) ? $savedVariant : 'domicilio'));
+
+        $resolvedPostalCode = is_string($oldPostalCode)
+            ? trim($oldPostalCode)
+            : (is_array($savedState) ? (string) ($savedState['postal_code'] ?? '') : '');
+        $resolvedColonyName = is_string(old('shipping_neighborhood'))
+            ? (string) old('shipping_neighborhood')
+            : (is_array($savedState) ? (string) ($savedState['colony_name'] ?? '') : '');
 
         if ($variant === 'pickup') {
-            $initialQuote = $this->quoteWithProvider('47600', [], 'pickup');
+            $initialQuote = $this->quoteWithProvider('47656', [], 'pickup');
         } elseif (is_string($oldPostalCode) && preg_match('/^[0-9]{5}$/', trim($oldPostalCode))) {
             $packages = $this->cartService->buildShippingPackages($cart['items']);
-            $initialQuote = $this->quoteWithProvider(trim($oldPostalCode), $packages, $variant);
+            $initialQuote = $this->quoteWithProvider(trim($oldPostalCode), $packages, $variant, [
+                'declared_value' => (float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0),
+                'colony_name' => $resolvedColonyName,
+            ]);
+        } elseif (is_array($savedState) && is_array($savedState['quote'] ?? null) && ! empty($savedState['quote']['valid'])) {
+            $initialQuote = $savedState['quote'];
         }
 
         return view('public.checkout.index', [
             'cart' => $cart,
+            'cartSignature' => $cartSignature,
+            'initialDeliveryVariant' => $variant,
+            'initialPostalCode' => $resolvedPostalCode,
+            'initialColonyName' => $resolvedColonyName,
             'initialQuote' => $initialQuote,
             'mpMsiConfig' => app(CompanySettingService::class)->getMercadoPagoMsiConfig(),
         ]);
@@ -68,6 +96,7 @@ class CheckoutController extends Controller
     {
         $validated = $request->validate([
             'postal_code' => ['required_unless:delivery_variant,pickup', 'nullable', 'regex:/^[0-9]{5}$/'],
+            'colony_name' => ['nullable', 'string', 'max:100'],
             'delivery_variant' => ['nullable', 'string', 'in:domicilio,ocurre,pickup'],
             'requires_invoice' => ['nullable', 'boolean'],
         ], [
@@ -77,24 +106,38 @@ class CheckoutController extends Controller
 
         $cart = $this->cartService->getCart();
         $variant = (string) ($validated['delivery_variant'] ?? 'domicilio');
-        $postalCode = (string) ($validated['postal_code'] ?? '47600');
+        $postalCode = (string) ($validated['postal_code'] ?? '47656');
         $packages = $this->cartService->buildShippingPackages($cart['items'] ?? []);
+        $merchandiseTotal = max(0.0, round((float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0), 2));
 
-        $quote = $this->quoteWithProvider($postalCode, $packages, $variant);
+        $quote = $this->quoteWithProvider($postalCode, $packages, $variant, [
+            'declared_value' => $merchandiseTotal,
+            'colony_name' => (string) ($validated['colony_name'] ?? ''),
+        ]);
 
         if (empty($quote['valid'])) {
+            session()->forget(self::SHIPPING_STATE_SESSION_KEY);
+
             return response()->json([
                 'ok' => false,
                 'message' => $quote['message'] ?? 'No fue posible cotizar el envío para ese Código Postal.',
+                'error_code' => $quote['error_code'] ?? null,
             ], 422);
         }
 
-        $merchandiseTotal = (float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0);
+        session()->put(self::SHIPPING_STATE_SESSION_KEY, [
+            'cart_signature' => $this->buildCartSignature($cart),
+            'postal_code' => $variant === 'pickup' ? (string) ($quote['postal_code'] ?? '47656') : $postalCode,
+            'delivery_variant' => $variant,
+            'colony_name' => (string) ($validated['colony_name'] ?? ''),
+            'quote' => $quote,
+        ]);
+
         $shippingCost = (float) ($quote['cost'] ?? 0.0);
         $requiresInvoice = filter_var($validated['requires_invoice'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $taxableBase = max(0.0, round($merchandiseTotal + $shippingCost, 2));
-        $taxAmount = $requiresInvoice ? round($taxableBase * PriceService::MEXICO_IVA_RATE, 2) : 0.0;
-        $grandTotal = round($taxableBase + $taxAmount, 2);
+        // El envío usa el precio final de paquetería (sin volver a sumar +16% IVA encima).
+        $taxAmount = $requiresInvoice ? round($merchandiseTotal * PriceService::MEXICO_IVA_RATE, 2) : 0.0;
+        $grandTotal = round($merchandiseTotal + $taxAmount + $shippingCost, 2);
         $priceService = app(PriceService::class);
 
         return response()->json([
@@ -154,8 +197,43 @@ class CheckoutController extends Controller
                 $customerData['shipping_cost'] = 0.0;
             } else {
                 $packages = $this->cartService->buildShippingPackages($cart['items']);
-                $quote = $this->quoteWithProvider((string) ($customerData['shipping_postal_code'] ?? ''), $packages, $variant);
-                $customerData['shipping_cost'] = ! empty($quote['valid']) ? (float) ($quote['cost'] ?? 0.0) : 0.0;
+                $merchandiseTotal = max(0.0, round((float) ($cart['total'] ?? $cart['subtotal'] ?? 0.0), 2));
+                $quote = $this->quoteWithProvider((string) ($customerData['shipping_postal_code'] ?? ''), $packages, $variant, [
+                    'declared_value' => $merchandiseTotal,
+                    'colony_name' => (string) ($customerData['shipping_neighborhood'] ?? ''),
+                ]);
+
+                if (empty($quote['valid'])) {
+                    return redirect()
+                        ->route('checkout.index')
+                        ->withInput()
+                        ->with('error', (string) ($quote['message'] ?? 'No fue posible validar el costo de envío para ese Código Postal.'));
+                }
+
+                $customerData['shipping_cost'] = (float) ($quote['cost'] ?? 0.0);
+                $customerData['shipping_quote'] = Arr::only($quote, [
+                    'carrier',
+                    'service_id',
+                    'service_name',
+                    'is_simulated',
+                    'environment',
+                    'zone_label',
+                    'estimated_days',
+                    'promise_date',
+                    'extended_zone',
+                    'insurance_applied',
+                    'tax_included',
+                    'billable_weight_kg',
+                    'breakdown',
+                ]);
+
+                session()->put(self::SHIPPING_STATE_SESSION_KEY, [
+                    'cart_signature' => $this->buildCartSignature($cart),
+                    'postal_code' => (string) ($customerData['shipping_postal_code'] ?? ''),
+                    'delivery_variant' => $variant,
+                    'colony_name' => (string) ($customerData['shipping_neighborhood'] ?? ''),
+                    'quote' => $quote,
+                ]);
             }
 
             // 1. Crear el pedido en estado 'pending_payment'
@@ -328,19 +406,44 @@ class CheckoutController extends Controller
     }
 
     /**
-     * Invoca el cotizador configurado pasando la modalidad cuando el proveedor la soporte.
+     * Genera una huella determinista del carrito y configuración de envío para invalidar cotizaciones viejas.
+     *
+     * @param  array<string, mixed>  $cart
+     */
+    private function buildCartSignature(array $cart): string
+    {
+        $items = collect($cart['items'] ?? [])
+            ->map(fn (array $item) => [
+                'product_id' => (int) ($item['product_id'] ?? 0),
+                'quantity' => (int) ($item['quantity'] ?? 0),
+                'line_subtotal' => round((float) ($item['line_subtotal'] ?? 0.0), 2),
+            ])
+            ->sortBy('product_id')
+            ->values()
+            ->all();
+
+        $pqxConfig = app(CompanySettingService::class)->getPaquetexpressConfig();
+
+        return md5((string) json_encode([
+            'items' => $items,
+            'coupon' => (string) ($cart['coupon']['code'] ?? ''),
+            'shipping' => [
+                'mode' => $pqxConfig['mode'],
+                'env' => $pqxConfig['env'],
+                'insurance_enabled' => $pqxConfig['insurance_enabled'],
+            ],
+        ]));
+    }
+
+    /**
+     * Invoca el cotizador configurado con modalidad y opciones adicionales.
      *
      * @param  array<int, array<string, float|int>>  $packages
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
-    private function quoteWithProvider(string $postalCode, array $packages, string $deliveryVariant): array
+    private function quoteWithProvider(string $postalCode, array $packages, string $deliveryVariant, array $options = []): array
     {
-        $method = new \ReflectionMethod($this->shippingQuoteProvider, 'quote');
-
-        if ($method->getNumberOfParameters() >= 3) {
-            return $this->shippingQuoteProvider->quote($postalCode, $packages, $deliveryVariant);
-        }
-
-        return $this->shippingQuoteProvider->quote($postalCode, $packages);
+        return $this->shippingQuoteProvider->quote($postalCode, $packages, $deliveryVariant, $options);
     }
 }

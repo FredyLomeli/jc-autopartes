@@ -326,6 +326,7 @@ class CartService
     {
         Session::forget(self::SESSION_KEY);
         Session::forget(self::COUPON_SESSION_KEY);
+        Session::forget('checkout.shipping_state');
     }
 
     /**

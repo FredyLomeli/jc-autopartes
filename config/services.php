@@ -45,4 +45,26 @@ return [
         'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v21.0'),
     ],
 
+    'paquetexpress' => [
+        'env' => env('PAQUETEXPRESS_ENV', 'qa'),
+        'base_url_qa' => env('PAQUETEXPRESS_BASE_URL_QA', 'https://qaglp.paquetexpress.com.mx'),
+        'base_url_prod' => env('PAQUETEXPRESS_BASE_URL_PROD', 'https://cc.paquetexpress.com.mx'),
+        'timeout' => (int) env('PAQUETEXPRESS_TIMEOUT', 12),
+        'cache_ttl' => (int) env('PAQUETEXPRESS_CACHE_TTL', 300),
+        'default_shp_code' => (string) env('PAQUETEXPRESS_DEFAULT_SHP_CODE', '2'),
+        'heavy_shp_code' => (string) env('PAQUETEXPRESS_HEAVY_SHP_CODE', '2'),
+        'quoter' => [
+            'user' => env('PAQUETEXPRESS_QUOTER_USER', env('PAQUETEXPRESS_USER', '')),
+            'password' => env('PAQUETEXPRESS_QUOTER_PASSWORD', ''),
+            'type' => (int) env('PAQUETEXPRESS_QUOTER_TYPE', 1),
+            'token' => env('PAQUETEXPRESS_QUOTER_TOKEN', ''),
+        ],
+        'rad' => [
+            'user' => env('PAQUETEXPRESS_RAD_USER', env('PAQUETEXPRESS_USER', '')),
+            'password_base64' => env('PAQUETEXPRESS_RAD_PASSWORD_BASE64')
+                ?: (env('PAQUETEXPRESS_RAD_PASSWORD') ? base64_encode((string) env('PAQUETEXPRESS_RAD_PASSWORD')) : ''),
+            'client_id' => env('PAQUETEXPRESS_CLIENT_ID', ''),
+        ],
+    ],
+
 ];

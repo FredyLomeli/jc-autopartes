@@ -103,7 +103,7 @@ class CheckoutInvoiceTaxTest extends TestCase
         ]);
     }
 
-    public function test_checkout_with_invoice_calculates_16_percent_tax_on_products_minus_coupon_plus_shipping_and_matches_gateway_payload(): void
+    public function test_checkout_with_invoice_calculates_16_percent_tax_on_products_minus_coupon_without_double_taxing_shipping_and_matches_gateway_payload(): void
     {
         Coupon::query()->create([
             'code' => 'WEB100',
@@ -137,9 +137,9 @@ class CheckoutInvoiceTaxTest extends TestCase
             'customer_email' => 'taller@ejemplo.com',
             'delivery_method' => 'shipping',
             'delivery_variant' => 'domicilio',
-            'shipping_postal_code' => '47600',
+            'shipping_postal_code' => '47656',
             'shipping_address' => 'Hidalgo 100',
-            'shipping_neighborhood' => 'Centro',
+            'shipping_neighborhood' => 'Los Adobes',
             'shipping_city' => 'Tepatitlán',
             'shipping_state' => 'Jalisco',
             'requires_invoice' => '1',
@@ -147,15 +147,15 @@ class CheckoutInvoiceTaxTest extends TestCase
             'billing_name' => 'Taller Automotriz Tepa S.A. de C.V.',
             'billing_tax_regime' => '601',
             'billing_cfdi_use' => 'G03',
-            'billing_postal_code' => '47600',
+            'billing_postal_code' => '47656',
         ]);
 
         $response->assertRedirect('https://sandbox.mercadopago.com.mx/checkout/v1/redirect?pref_id=pref_with_tax');
 
         $order = Order::query()->firstOrFail();
-        $expectedBase = round((1000.0 - 100.0) + (float) $order->shipping_cost, 2);
-        $expectedTax = round($expectedBase * 0.16, 2);
-        $expectedTotal = round($expectedBase + $expectedTax, 2);
+        $expectedMerchandiseBase = round(1000.0 - 100.0, 2);
+        $expectedTax = round($expectedMerchandiseBase * 0.16, 2);
+        $expectedTotal = round($expectedMerchandiseBase + $expectedTax + (float) $order->shipping_cost, 2);
 
         $this->assertTrue($order->requiresInvoice());
         $this->assertSame('TAT200101ABC', $order->billing_rfc);
@@ -182,23 +182,25 @@ class CheckoutInvoiceTaxTest extends TestCase
                 ->component('Admin/Orders/Show')
                 ->where('order.requires_invoice', true)
                 ->where('order.billing_rfc', 'TAT200101ABC')
-                ->where('order.tax_amount', $expectedTax)
+                ->where('order.tax_amount', fn ($value) => abs((float) $value - $expectedTax) < 0.001)
             );
     }
 
-    public function test_quote_shipping_endpoint_computes_iva_when_requires_invoice_is_true(): void
+    public function test_quote_shipping_endpoint_computes_iva_on_merchandise_only_when_requires_invoice_is_true(): void
     {
         $this->post(route('cart.add'), ['product_id' => $this->product->id, 'quantity' => 1]);
 
         $res = $this->postJson(route('checkout.quote-shipping'), [
-            'postal_code' => '47600',
+            'postal_code' => '47656',
             'delivery_variant' => 'domicilio',
             'requires_invoice' => true,
         ]);
 
         $res->assertOk()->assertJsonPath('ok', true);
         $shipping = (float) $res->json('quote.cost');
-        $expectedTax = round((1000.0 + $shipping) * 0.16, 2);
+        $expectedTax = round(1000.0 * 0.16, 2);
+        $expectedGrandTotal = round(1000.0 + $expectedTax + $shipping, 2);
         $this->assertSame($expectedTax, (float) $res->json('tax_amount'));
+        $this->assertSame($expectedGrandTotal, (float) $res->json('grand_total'));
     }
 }

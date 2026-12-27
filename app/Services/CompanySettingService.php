@@ -40,6 +40,24 @@ class CompanySettingService
 
     public const WHATSAPP_MODE_META_CLOUD = 'meta_cloud';
 
+    public const KEY_SHIPPING_MODE = 'shipping_mode';
+
+    public const KEY_PAQUETEXPRESS_ENV = 'paquetexpress_env';
+
+    public const KEY_PAQUETEXPRESS_ORIGIN_ZIP = 'paquetexpress_origin_zip';
+
+    public const KEY_PAQUETEXPRESS_ORIGIN_COLONY = 'paquetexpress_origin_colony';
+
+    public const KEY_PAQUETEXPRESS_INSURANCE_ENABLED = 'paquetexpress_insurance_enabled';
+
+    public const SHIPPING_MODE_SIMULATED = 'simulated';
+
+    public const SHIPPING_MODE_PAQUETEXPRESS = 'paquetexpress';
+
+    public const PAQUETEXPRESS_ENV_QA = 'qa';
+
+    public const PAQUETEXPRESS_ENV_PRODUCTION = 'production';
+
     public const ML_LISTING_TYPE_CLASSIC = 'gold_special';
 
     public const ML_LISTING_TYPE_PREMIUM = 'gold_pro';
@@ -494,6 +512,105 @@ class CompanySettingService
         [$h, $m] = array_map('intval', explode(':', $hhmm));
 
         return ($h * 60) + $m;
+    }
+
+    /**
+     * Obtiene la configuración efectiva de envíos y Paquetexpress (BD + .env sin exponer secretos en UI).
+     *
+     * @return array{
+     *     mode: string,
+     *     env: string,
+     *     is_simulated: bool,
+     *     base_url: string,
+     *     timeout: int,
+     *     cache_ttl: int,
+     *     origin_zip: string,
+     *     origin_colony: string,
+     *     insurance_enabled: bool,
+     *     quoter_user: string,
+     *     quoter_password: string,
+     *     quoter_type: int,
+     *     quoter_token: string,
+     *     rad_user: string,
+     *     rad_password_base64: string,
+     *     client_id: string,
+     *     has_quoter_credentials: bool,
+     *     has_rad_credentials: bool
+     * }
+     */
+    public function getPaquetexpressConfig(): array
+    {
+        try {
+            $all = $this->getAll();
+        } catch (\Throwable) {
+            $all = [];
+        }
+
+        $rawMode = trim((string) ($all[self::KEY_SHIPPING_MODE] ?? self::SHIPPING_MODE_SIMULATED));
+        $mode = in_array($rawMode, [self::SHIPPING_MODE_SIMULATED, self::SHIPPING_MODE_PAQUETEXPRESS], true)
+            ? $rawMode
+            : self::SHIPPING_MODE_SIMULATED;
+
+        $dbEnv = strtolower(trim((string) ($all[self::KEY_PAQUETEXPRESS_ENV] ?? '')));
+        $defaultEnv = strtolower(trim((string) config('services.paquetexpress.env', self::PAQUETEXPRESS_ENV_QA)));
+        $envCandidate = in_array($dbEnv, [self::PAQUETEXPRESS_ENV_QA, self::PAQUETEXPRESS_ENV_PRODUCTION], true)
+            ? $dbEnv
+            : $defaultEnv;
+        $env = $envCandidate === self::PAQUETEXPRESS_ENV_PRODUCTION
+            ? self::PAQUETEXPRESS_ENV_PRODUCTION
+            : self::PAQUETEXPRESS_ENV_QA;
+
+        $baseUrl = $env === self::PAQUETEXPRESS_ENV_PRODUCTION
+            ? (string) config('services.paquetexpress.base_url_prod', 'https://cc.paquetexpress.com.mx')
+            : (string) config('services.paquetexpress.base_url_qa', 'https://qaglp.paquetexpress.com.mx');
+        $baseUrl = rtrim(trim($baseUrl), '/');
+
+        $rawZip = preg_replace('/\D+/', '', (string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_ZIP] ?? '')) ?? '';
+        if (! preg_match('/^[0-9]{5}$/', $rawZip)) {
+            $fallbackZip = preg_replace('/\D+/', '', (string) ($all['contact_zip'] ?? '')) ?? '';
+            $rawZip = preg_match('/^[0-9]{5}$/', $fallbackZip) ? $fallbackZip : '47656';
+        }
+
+        $originColony = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_COLONY] ?? '')));
+        if ($originColony === '') {
+            $fallbackColony = mb_strtoupper(trim((string) ($all['contact_colony'] ?? '')));
+            $originColony = $fallbackColony !== '' ? $fallbackColony : 'LOS ADOBES';
+        }
+
+        $insuranceEnabled = filter_var($all[self::KEY_PAQUETEXPRESS_INSURANCE_ENABLED] ?? '0', FILTER_VALIDATE_BOOL);
+
+        $quoterUser = trim((string) config('services.paquetexpress.quoter.user', ''));
+        $quoterPassword = (string) config('services.paquetexpress.quoter.password', '');
+        $quoterType = (int) config('services.paquetexpress.quoter.type', 1);
+        $quoterToken = trim((string) config('services.paquetexpress.quoter.token', ''));
+
+        $radUser = trim((string) config('services.paquetexpress.rad.user', ''));
+        $radPasswordBase64 = trim((string) config('services.paquetexpress.rad.password_base64', ''));
+        $clientId = trim((string) config('services.paquetexpress.rad.client_id', ''));
+
+        $hasQuoterCredentials = $quoterUser !== '' && $quoterPassword !== '' && $quoterToken !== '';
+        $hasRadCredentials = $radUser !== '' && $radPasswordBase64 !== '' && $clientId !== '';
+
+        return [
+            'mode' => $mode,
+            'env' => $env,
+            'is_simulated' => $mode !== self::SHIPPING_MODE_PAQUETEXPRESS || ! $hasQuoterCredentials,
+            'base_url' => $baseUrl,
+            'timeout' => max(3, (int) config('services.paquetexpress.timeout', 12)),
+            'cache_ttl' => max(0, (int) config('services.paquetexpress.cache_ttl', 300)),
+            'origin_zip' => $rawZip,
+            'origin_colony' => $originColony,
+            'insurance_enabled' => $insuranceEnabled,
+            'quoter_user' => $quoterUser,
+            'quoter_password' => $quoterPassword,
+            'quoter_type' => $quoterType,
+            'quoter_token' => $quoterToken,
+            'rad_user' => $radUser,
+            'rad_password_base64' => $radPasswordBase64,
+            'client_id' => $clientId,
+            'has_quoter_credentials' => $hasQuoterCredentials,
+            'has_rad_credentials' => $hasRadCredentials,
+        ];
     }
 
     /**

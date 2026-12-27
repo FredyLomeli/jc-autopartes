@@ -24,16 +24,18 @@ class ShippingQuoteCheckoutTest extends TestCase
         $invalid = $provider->quote('123', $packages, 'domicilio');
         $this->assertFalse($invalid['valid']);
 
-        $localDomicilio = $provider->quote('47600', $packages, 'domicilio');
-        $localOcurre = $provider->quote('47600', $packages, 'ocurre');
+        $localDomicilio = $provider->quote('47656', $packages, 'domicilio');
+        $localOcurre = $provider->quote('47656', $packages, 'ocurre');
         $nationalDomicilio = $provider->quote('64000', $packages, 'domicilio');
-        $pickup = $provider->quote('47600', $packages, 'pickup');
+        $pickup = $provider->quote('47656', $packages, 'pickup');
 
         $this->assertTrue($localDomicilio['valid']);
+        $this->assertTrue($localDomicilio['tax_included']);
         $this->assertTrue($localOcurre['valid']);
         $this->assertLessThan($localDomicilio['cost'], $localOcurre['cost']);
         $this->assertGreaterThan($localDomicilio['cost'], $nationalDomicilio['cost']);
         $this->assertSame(0.0, $pickup['cost']);
+        $this->assertSame('47656', $pickup['postal_code']);
     }
 
     public function test_checkout_quote_shipping_endpoint_validates_and_returns_quote(): void
@@ -59,7 +61,8 @@ class ShippingQuoteCheckoutTest extends TestCase
             ->assertJsonPath('ok', true)
             ->assertJsonPath('quote.postal_code', '44100')
             ->assertJsonPath('quote.delivery_variant', 'domicilio')
-            ->assertJsonPath('quote.carrier', 'Paquetexpress');
+            ->assertJsonPath('quote.carrier', 'Paquetexpress')
+            ->assertJsonPath('quote.tax_included', true);
 
         $ocurreResp = $this->postJson(route('checkout.quote-shipping'), [
             'postal_code' => '44100',
@@ -129,5 +132,42 @@ class ShippingQuoteCheckoutTest extends TestCase
         $response->assertSee('step1-postal-code', false);
         $response->assertSee('Validar C.P. y Cotizar', false);
         $response->assertSee('name="delivery_variant"', false);
+        $response->assertSee('Subtotal refacciones (sin IVA)', false);
+        $response->assertSee('Incluye envío:', false);
+        $response->assertSee('¡Espera! Tu pedido está casi listo', false);
+        $response->assertSee('Continuar con mi compra', false);
+    }
+
+    public function test_checkout_persists_shipping_quote_in_session_across_reloads_and_invalidates_when_cart_changes(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $product = Product::query()->published()->where('stock', '>=', 2)->firstOrFail();
+        $product->update(['price' => 3000.00, 'weight_kg' => 5.0]);
+
+        $this->post(route('cart.add'), ['product_id' => $product->id, 'quantity' => 1]);
+
+        $quoteResp = $this->postJson(route('checkout.quote-shipping'), [
+            'postal_code' => '44100',
+            'delivery_variant' => 'domicilio',
+        ]);
+        $quoteResp->assertOk()->assertJsonPath('ok', true);
+        $expectedCost = (float) $quoteResp->json('quote.cost');
+
+        $this->assertNotNull(session('checkout.shipping_state'));
+        $this->assertSame('44100', session('checkout.shipping_state.postal_code'));
+
+        // Al recargar /checkout con el mismo carrito, restaura cotización desde sesión
+        $reloadResp = $this->get(route('checkout.index'));
+        $reloadResp->assertOk()
+            ->assertViewHas('initialPostalCode', '44100')
+            ->assertViewHas('initialDeliveryVariant', 'domicilio')
+            ->assertViewHas('initialQuote', fn ($q) => is_array($q) && ! empty($q['valid']) && (float) $q['cost'] === $expectedCost);
+
+        // Si cambia el carrito (agrega 2da unidad), invalida automáticamente la cotización vieja
+        $this->post(route('cart.add'), ['product_id' => $product->id, 'quantity' => 1]);
+        $afterCartChange = $this->get(route('checkout.index'));
+        $afterCartChange->assertOk()->assertViewHas('initialQuote', null);
+        $this->assertNull(session('checkout.shipping_state'));
     }
 }

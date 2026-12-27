@@ -86,10 +86,10 @@ class OrderService
             : round((float) ($customerData['shipping_cost'] ?? 0.0), 2);
 
         $requiresInvoice = filter_var($customerData['requires_invoice'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $taxableBase = max(0.0, round($itemsSubtotal - $discount + $shippingCost, 2));
+        $merchandiseTaxableBase = max(0.0, round($itemsSubtotal - $discount, 2));
         $taxRate = $requiresInvoice ? PriceService::MEXICO_IVA_RATE : 0.0;
-        $taxAmount = $requiresInvoice ? round($taxableBase * $taxRate, 2) : 0.00;
-        $total = round($taxableBase + $taxAmount, 2);
+        $taxAmount = $requiresInvoice ? round($merchandiseTaxableBase * $taxRate, 2) : 0.00;
+        $total = round($merchandiseTaxableBase + $taxAmount + $shippingCost, 2);
 
         return DB::transaction(function () use (
             $customerData,
@@ -147,6 +147,7 @@ class OrderService
                     'delivery_variant' => $deliveryVariant,
                     'coupon' => $cart['coupon'] ?? null,
                     'discount_amount' => $discount > 0 ? $discount : null,
+                    'shipping_quote' => is_array($customerData['shipping_quote'] ?? null) ? $customerData['shipping_quote'] : null,
                 ]),
             ]);
 

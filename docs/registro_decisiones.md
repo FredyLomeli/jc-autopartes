@@ -6,6 +6,74 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-27 10:26` — Cierre de Bloque D (Slice D1): QA Aprobado y Publicación
+- **Validación final confirmada por el usuario:**
+  - Persistencia en recarga, recálculo automático al agregar un segundo motor al carrito (regreso a Paso 2 con nuevo costo), desglose de envío en resumen colapsable y pruebas en vivo QA (`qaglp`) aprobadas.
+  - Texto del modal de salida simplificado en `resources/views/public/checkout/index.blade.php` (`Algunas refacciones son piezas únicas en inventario. ¿Seguro que deseas salir de tu compra?`).
+  - Confirmado que **Slice D2** (colonia exacta para cotizar) no es necesario porque QA cotiza correctamente con solo C.P.; la separación calle/número exterior se integrará en **Slice D3** (Carta Porte/Guías, PDF `4×6"`/carta, ZPL, cancelación y orden de recolección).
+- **Cierre:** `ShippingQuoteCheckoutTest` (`5 passed, 43 assertions`), `php artisan optimize` completado y commit/push en `feat/meli-sync-real`.
+
+---
+
+### `2026-12-27 10:10` — Persistencia de Cotización/Borrador al Recargar y Modal de Retención en Checkout (Cierre Slice D1)
+- **Contexto:** Durante el QA manual de Slice D1 se detectaron dos mejoras clave de UX en `/checkout`: al recargar la página se perdía el total de envío/datos capturados y un clic accidental en el logo JC sacaba de la compra sin confirmar.
+- **Cambios implementados:**
+  - `app/Http/Controllers/Public/CheckoutController.php` y `app/Services/CartService.php`: persistencia de `checkout.shipping_state` en sesión vinculada a una huella determinista del carrito + configuración activa de Paquetexpress (`mode`, `env`, `insurance_enabled`); si recarga con el mismo carrito restaura el envío sin re-cotizar, y si cambia el carrito o se concreta la venta lo invalida/limpia automáticamente.
+  - `resources/views/public/checkout/index.blade.php` y `success.blade.php`: borrador temporal en `sessionStorage` (`jc_checkout_draft_v1`) con restauración de paso y campos (y auto-recalculo / regreso a Paso 1 si falta cotización vigente), más modal propio **«¡Espera! Tu pedido está casi listo»** que intercepta clics accidentales en enlaces/logo/menú o búsquedas externas una vez cotizado el envío o iniciada la captura de datos (sin interferir con cupones, WhatsApp `_blank` ni envío de orden).
+  - `tests/Feature/ShippingQuoteCheckoutTest.php`: prueba de persistencia e invalidación de cotización al cambiar carrito y presencia del modal de retención.
+
+---
+
+### `2026-12-27 09:53` — Pruebas QA en Vivo Paquetexpress (Slice D1) y Desglose de Envío en Resumen Colapsable de Checkout
+- **Validación en vivo reportada por el usuario (ambiente QA `qaglp`):**
+  - Probador en `/admin/ajustes` → **Envíos y Paquetexpress**: cotizó correctamente con y sin seguro (diferencia aproximada de `$130 MXN` en el caso probado).
+  - Checkout (`/checkout`) con carrito multi-bulto (motor + pieza pequeña) hacia C.P. `06600`: cotizó correctamente el costo real en QA sin requerir captura previa de colonia exacta. *(El usuario evitó cerrar la venta para no descontar stock ni disparar empuje real a Mercado Libre).*
+- **Refinamiento UX aplicado:** en `resources/views/public/checkout/index.blade.php`, el resumen colapsable superior (visible en los pasos 1, 2 y 3) ahora muestra la leyenda `Incluye envío: $...` bajo el total y el desglose explícito (**Subtotal refacciones (sin IVA)**, **Cupón**, **Envío** con modalidad y C.P., **IVA 16% sobre refacciones** si aplica y **Total**) dentro del panel desplegable.
+
+---
+
+### `2026-12-26 15:56` — Slice D1 Implementado: Cotizador Real de Paquetexpress, Conmutador en `/admin/ajustes` y Regla de IVA Sin Doble Cobro
+- **Acuerdos cerrados antes de codificar:**
+  - **Seguro (`invType`):** administrable desde `/admin/ajustes` (pestaña **Envíos y Paquetexpress**) y **desactivado por defecto (`N`)** mientras confirman si Paquetexpress cubre autopartes usadas.
+  - **Precio de envío sin doble IVA ni comisión extra:** el envío usa el precio final (`totalAmnt`) tal cual; cuando el cliente solicita factura (`+16% IVA`), el impuesto se calcula **únicamente sobre las refacciones (tras descuento)** sin volver a gravar el envío.
+  - **Variables `.env` separadas para Cotizador y RAD:** `PAQUETEXPRESS_QUOTER_USER/PASSWORD/TYPE/TOKEN` y `PAQUETEXPRESS_RAD_USER/PASSWORD_BASE64/CLIENT_ID` (credenciales aún pendientes de cargar en `.env` por el usuario; modo simulado permanece activo por defecto).
+- **Cambios principales:**
+  - `config/services.php` (bloque `paquetexpress` leyendo solo variables `env()`).
+  - `app/Contracts/ShippingQuoteProvider.php`, `app/Services/Shipping/SimulatedPaquetexpressQuoteProvider.php` (origen default `47656` Los Adobes), nuevo `app/Services/Shipping/PaquetexpressQuoteProvider.php` (API REST v2 `getQuotation`, `quoteServices: ["ST"]`, `radType: "1"`, consolidación ≤6 líneas, soporte `T7`, fallback automático código `37`, mapeo códigos `42`/`43`/`44`/`45`/`46`/`23`/`7`/`8`/`5`/`1-2-34-35`, caché 5 min, timeout 12 s), nuevo `app/Services/Shipping/ShippingQuoteManager.php` enlazado en `AppServiceProvider`.
+  - `app/Services/OrderService.php`, `app/Http/Controllers/Public/CheckoutController.php` (sin `ReflectionMethod`, bloquea pedido si falla la cotización en lugar de cobrar `$0`, persiste `metadata.shipping_quote`) y `resources/views/public/checkout/index.blade.php` (C.P. `47656`, badge dinámico, indicador `Zona Extendida`, IVA solo sobre refacciones).
+  - `app/Services/CompanySettingService.php`, `app/Http/Controllers/Admin/SettingController.php`, `routes/web.php` (`POST /admin/ajustes/paquetexpress/probar-cotizacion`) y `resources/js/Pages/Admin/Settings/Index.vue` (pestaña **Envíos y Paquetexpress** con estado `.env`, toggle de seguro y probador en vivo QA/Producción).
+- **Validación:** `npm run build` (`7.82s`), PHPUnit (`30 passed, 253 assertions` en `PaquetexpressQuoteProviderTest`, `ShippingQuoteCheckoutTest`, `CheckoutInvoiceTaxTest`, `CompanySettingServiceTest`, `CartAndCheckoutTest`, `CashOnPickupCheckoutTest` y `CouponOrderIntegrityTest`) y `php artisan optimize` completados. En pausa para QA manual y prueba en vivo contra QA.
+
+---
+
+### `2026-12-26 15:05` — Revisión de `detalles.zip` + Postman QA y Acuerdos de Negocio para Bloque D (Paquetexpress)
+- **Contexto:** El usuario respondió las 5 preguntas de negocio, adjuntó la colección Postman QA (`QA WS JUAN CARLOS BARBA HERNANDEZ`) y compartió `detalles.zip` con las 9 especificaciones y catálogos oficiales de Paquetexpress. *(Las credenciales de prueba contenidas en Postman NO fueron copiadas ni versionadas en ningún archivo del repositorio.)*
+- **Acuerdos de negocio confirmados:**
+  - **Origen oficial actualizado:** `Bertha Padilla Gutiérrez #2020`, Col. **`Los Adobes`**, C.P. **`47656`**, `Tepatitlán de Morelos, Jalisco` (corrige el C.P. `47600` previo del simulador).
+  - **Recolección (`RAD`):** Paquetexpress pasa regularmente por los paquetes a JC Autopartes (`radType = "1"`).
+  - **Servicio único en checkout:** mostrar únicamente **`Standard (STD-T)`** (`quoteServices: ["ST"]`) para mantener la tarifa conveniada y un checkout simple (Domicilio / Ocurre / Recoger en Tienda).
+  - **Precio final del envío:** cobrar el precio final de Paquetexpress (`totalAmnt`) tal cual para asegurar que siempre se cubra el 100% del costo de envío.
+- **Hallazgos técnicos clave resueltos (`detalles.zip` + Postman QA):**
+  - URL de producción confirmada: `https://cc.paquetexpress.com.mx` (QA: `https://qaglp.paquetexpress.com.mx`).
+  - Doble esquema de autenticación: Cotizador (`type: 1` con password + token de contrato) vs servicios RAD/Trazabilidad (login con password en Base64 que emite **JWT con expiración de 30 segundos**).
+  - Catálogos completos: `dlvyType` (`0` Ocurre / `1` Domicilio), `radType` (`0`/`1`), `invType` (`N`/`A`), `ackType` (`N`/`C`/`I`/`X`), `shpCode` (incluyendo `2` Caja, `11` Tarima, `14` Palett, `15` Huacal), `srvcId` de embalaje (`PACKETS`, `TARIMA`, `PALLET`, etc.), `productIdSAT`, PDF con `trackingNoGen`, ZPL `getZPL` (`0`–`5`), cancelación (`cancelguia`) y 30 estatus principales de trazabilidad (`StatusList_Tracking v4.9.xlsx`).
+  - **Soporte pesado/LTL confirmado:** tarifa **`T7` (`61–9999 kg` / `0.32–99999 m³`)**, cubriendo motores y transmisiones.
+  - **Reglas críticas del cotizador:** máximo **6 líneas** de captura (código `15` → consolidar si hay >6 artículos), bloqueo de **`T7` / ≥61 kg** en zona extendida (`42`), aviso de zona extendida (`43`), bloqueo de **Ocurre en zona extendida** (`46`) y restricciones de seguro para operador logístico (`37`).
+- **Pendiente de confirmación para iniciar Slice D1:** (1) activar seguro `invType = "A"` por defecto (con toggle en `/admin/ajustes` y validar cobertura de autopartes usadas en convenio) y (2) confirmar ajuste en `OrderService` / `CheckoutController` para no sumar doble `+16% IVA` encima del envío cuando el cliente solicita factura.
+- **Documentación actualizada:** [integracion_paquetexpress.md](integracion_paquetexpress.md) (v2 con Plan detallado de Slice D1) y [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md).
+
+---
+
+### `2026-12-26 14:42` — Inicio de Bloque D (Paquetexpress): Pausa Temporal en Pruebas WhatsApp y Revisión Inicial de API QA
+- **Contexto:** Se pausan temporalmente las pruebas en vivo de WhatsApp Cloud API (Bloque F — Slice 3 ya codificado y aprobado en modo simulado) para avanzar con la integración real de **Paquetexpress (Bloque D)** a partir del primer documento recibido (*«Integración Webservices Paquetexpress — Ejemplos de consumo de servicios web, en ambiente de prueba»*, 19 págs.).
+- **Hallazgos documentados:**
+  - Host QA `https://qaglp.paquetexpress.com.mx` con 6 servicios identificados: Cotizador v2 (`getQuotation`), Token JWT (`loginv1/login`), Carta Porte/Guía (`rad/v1/guia` + PDF carta/4×6" + ZPL `infotrack`), Cancelación (`cancelguia`), Orden de Recolección (`rad/v1/order`) y Trazabilidad v3 (`historico`).
+  - Desglose fiscal verificado en `STD-T`: `subTotlAmnt` viene **sin IVA**, más `taxAmnt` (16% IVA) menos `taxRetAmnt` (4% retención IVA sobre flete) = `totalAmnt`; clave para evitar duplicar IVA en checkout.
+  - Detectados errores de formato en el Word (`guiaNo` sin comillas en recolección, comillas tipográficas y espacio en `"USUARIO "` en ZPL, diferencia de tipos numéricos vs strings) e impactos en checkout/pedidos (`colonyName`, `productIdSAT`, separación calle/número y latencia ~2.5 s).
+- **Documentación creada/actualizada:** [integracion_paquetexpress.md](integracion_paquetexpress.md) (documento vivo con inventario técnico, checklist de faltantes para revisar las carpetas adicionales, decisiones de negocio pendientes y roadmap en slices D1–D4) y [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md). No se modifica código aún hasta completar la revisión documental y aprobar el Slice D1.
+
+---
+
 ### `2026-12-19 00:48` — Implementación Fase 3 del Plan de Mejora ML: Bitácora Histórica Colapsable (`mercadolibre_sync_events`)
 - **Contexto:** Para cerrar el plan de mejora de sincronización Web ↔ Mercado Libre sin saturar visualmente la ficha de producto, se implementó la bitácora histórica colapsable por artículo (`B6`).
 - **Cambios principales:**
