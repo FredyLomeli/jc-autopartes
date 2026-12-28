@@ -27,6 +27,7 @@
         $status = $order->order_status;
         $badgeStyle = match ($status) {
             \App\Models\Order::STATUS_READY_FOR_PICKUP => 'background-color: #ccfbf1; color: #115e59;',
+            \App\Models\Order::STATUS_READY_TO_SHIP => 'background-color: #e0f2fe; color: #075985;',
             \App\Models\Order::STATUS_SHIPPED => 'background-color: #e0e7ff; color: #3730a3;',
             \App\Models\Order::STATUS_DELIVERED => 'background-color: #d1fae5; color: #065f46;',
             \App\Models\Order::STATUS_CANCELLED => 'background-color: #fee2e2; color: #991b1b;',
@@ -35,6 +36,7 @@
         $headline = match ($status) {
             \App\Models\Order::STATUS_PREPARING => 'Tu refacción ya se está alistando en almacén',
             \App\Models\Order::STATUS_READY_FOR_PICKUP => '¡Tu pedido está listo para recoger en Matriz!',
+            \App\Models\Order::STATUS_READY_TO_SHIP => '¡Tu pedido ya está empacado y listo para embarque!',
             \App\Models\Order::STATUS_SHIPPED => '¡Tu pedido ya fue entregado a paquetería!',
             \App\Models\Order::STATUS_DELIVERED => 'Pedido entregado — ¡Gracias por tu preferencia!',
             \App\Models\Order::STATUS_CANCELLED => 'Tu pedido ha sido cancelado',
@@ -79,6 +81,11 @@
                                     Importe a cubrir en efectivo al recoger: ${{ number_format($order->total, 2) }} MXN
                                 </div>
                             @endif
+                        </div>
+                    @elseif($status === \App\Models\Order::STATUS_READY_TO_SHIP)
+                        <div class="info-box" style="background-color: #f0f9ff; border-color: #bae6fd; color: #0c4a6e;">
+                            <strong style="display: block; color: #075985; margin-bottom: 6px;">📦 Empaque listo para recolección</strong>
+                            <div>Tus refacciones ya están empacadas y verificadas en nuestro almacén, en espera de recolección por parte de <strong>Paquetexpress</strong>. En cuanto el paquete sea recolectado te enviaremos tu número de guía para rastreo.</div>
                         </div>
                     @elseif($status === \App\Models\Order::STATUS_SHIPPED)
                         <div class="highlight-box">

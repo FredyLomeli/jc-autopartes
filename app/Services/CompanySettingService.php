@@ -48,6 +48,18 @@ class CompanySettingService
 
     public const KEY_PAQUETEXPRESS_ORIGIN_COLONY = 'paquetexpress_origin_colony';
 
+    public const KEY_PAQUETEXPRESS_ORIGIN_STREET = 'paquetexpress_origin_street';
+
+    public const KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER = 'paquetexpress_origin_ext_number';
+
+    public const KEY_PAQUETEXPRESS_ORIGIN_CITY = 'paquetexpress_origin_city';
+
+    public const KEY_PAQUETEXPRESS_ORIGIN_STATE = 'paquetexpress_origin_state';
+
+    public const KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY = 'paquetexpress_default_sat_key';
+
+    public const KEY_PAQUETEXPRESS_DEFAULT_PACKAGING = 'paquetexpress_default_packaging';
+
     public const KEY_PAQUETEXPRESS_INSURANCE_ENABLED = 'paquetexpress_insurance_enabled';
 
     public const SHIPPING_MODE_SIMULATED = 'simulated';
@@ -526,6 +538,15 @@ class CompanySettingService
      *     cache_ttl: int,
      *     origin_zip: string,
      *     origin_colony: string,
+     *     origin_street: string,
+     *     origin_ext_number: string,
+     *     origin_city: string,
+     *     origin_state: string,
+     *     origin_name: string,
+     *     origin_phone: string,
+     *     origin_email: string,
+     *     default_sat_key: string,
+     *     default_packaging: string,
      *     insurance_enabled: bool,
      *     quoter_user: string,
      *     quoter_password: string,
@@ -577,6 +598,47 @@ class CompanySettingService
             $originColony = $fallbackColony !== '' ? $fallbackColony : 'LOS ADOBES';
         }
 
+        $originStreet = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_STREET] ?? '')));
+        if ($originStreet === '') {
+            $originStreet = 'BERTHA PADILLA GUTIERREZ';
+        }
+
+        $originExtNumber = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER] ?? '')));
+        if ($originExtNumber === '') {
+            $originExtNumber = '2020';
+        }
+
+        $originCity = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_CITY] ?? '')));
+        if ($originCity === '') {
+            $originCity = 'TEPATITLAN DE MORELOS';
+        }
+
+        $originState = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_ORIGIN_STATE] ?? '')));
+        if ($originState === '') {
+            $originState = 'JALISCO';
+        }
+
+        $originName = mb_strtoupper(trim((string) ($all['company_name'] ?? '')));
+        if ($originName === '') {
+            $originName = 'JC AUTOPARTES';
+        }
+
+        $rawPhone = preg_replace('/\D+/', '', (string) (($all['contact_phone_office'] ?? '') !== '' ? $all['contact_phone_office'] : ($all['contact_whatsapp_1'] ?? ''))) ?? '';
+        $originPhone = strlen($rawPhone) >= 10 ? substr($rawPhone, -10) : '3781455737';
+
+        $originEmail = trim((string) ($all['contact_email'] ?? ''));
+        if ($originEmail === '' || ! filter_var($originEmail, FILTER_VALIDATE_EMAIL)) {
+            $originEmail = 'contacto@jc-autopartes.com';
+        }
+
+        $rawSatKey = preg_replace('/\D+/', '', (string) ($all[self::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY] ?? '')) ?? '';
+        $defaultSatKey = strlen($rawSatKey) === 8 ? $rawSatKey : '01010101';
+
+        $defaultPackaging = mb_strtoupper(trim((string) ($all[self::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING] ?? '')));
+        if ($defaultPackaging === '') {
+            $defaultPackaging = 'PACKETS';
+        }
+
         $insuranceEnabled = filter_var($all[self::KEY_PAQUETEXPRESS_INSURANCE_ENABLED] ?? '0', FILTER_VALIDATE_BOOL);
 
         $quoterUser = trim((string) config('services.paquetexpress.quoter.user', ''));
@@ -600,6 +662,15 @@ class CompanySettingService
             'cache_ttl' => max(0, (int) config('services.paquetexpress.cache_ttl', 300)),
             'origin_zip' => $rawZip,
             'origin_colony' => $originColony,
+            'origin_street' => $originStreet,
+            'origin_ext_number' => $originExtNumber,
+            'origin_city' => $originCity,
+            'origin_state' => $originState,
+            'origin_name' => $originName,
+            'origin_phone' => $originPhone,
+            'origin_email' => $originEmail,
+            'default_sat_key' => $defaultSatKey,
+            'default_packaging' => $defaultPackaging,
             'insurance_enabled' => $insuranceEnabled,
             'quoter_user' => $quoterUser,
             'quoter_password' => $quoterPassword,

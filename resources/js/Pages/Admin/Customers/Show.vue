@@ -225,7 +225,7 @@ const openInCrm = () => {
                                     :class="{
                                         'bg-red-50 border-red-200 text-red-700': order.order_status === 'cancelled',
                                         'bg-emerald-50 border-emerald-200 text-emerald-800': order.order_status === 'delivered',
-                                        'bg-blue-50 border-blue-200 text-blue-800': ['preparing', 'ready_for_pickup', 'shipped'].includes(order.order_status),
+                                        'bg-blue-50 border-blue-200 text-blue-800': ['preparing', 'ready_for_pickup', 'ready_to_ship', 'shipped'].includes(order.order_status),
                                         'bg-amber-50 border-amber-200 text-amber-800': order.order_status === 'pending',
                                     }"
                                     class="px-2 py-0.5 rounded border font-bold uppercase text-[10px]"

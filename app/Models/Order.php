@@ -20,6 +20,7 @@ class Order extends Model
     public const STATUS_PENDING = 'pending';
     public const STATUS_PREPARING = 'preparing';
     public const STATUS_READY_FOR_PICKUP = 'ready_for_pickup';
+    public const STATUS_READY_TO_SHIP = 'ready_to_ship';
     public const STATUS_SHIPPED = 'shipped';
     public const STATUS_DELIVERED = 'delivered';
     public const STATUS_CANCELLED = 'cancelled';
@@ -234,6 +235,7 @@ class Order extends Model
             self::STATUS_PENDING,
             self::STATUS_PREPARING,
             self::STATUS_READY_FOR_PICKUP,
+            self::STATUS_READY_TO_SHIP,
             self::STATUS_SHIPPED,
             self::STATUS_DELIVERED,
             self::STATUS_CANCELLED,
@@ -258,6 +260,7 @@ class Order extends Model
         return [
             self::STATUS_PENDING,
             self::STATUS_PREPARING,
+            self::STATUS_READY_TO_SHIP,
             self::STATUS_SHIPPED,
             self::STATUS_DELIVERED,
             self::STATUS_CANCELLED,
@@ -277,6 +280,7 @@ class Order extends Model
         return match ($status) {
             self::STATUS_PREPARING => 'En Preparación / Almacén',
             self::STATUS_READY_FOR_PICKUP => 'Listo para Recoger en Mostrador',
+            self::STATUS_READY_TO_SHIP => 'Listo para Embarcar',
             self::STATUS_SHIPPED => 'Enviado a Paquetería (con Guía)',
             self::STATUS_DELIVERED => $deliveryMethod === self::DELIVERY_PICKUP
                 ? 'Entregado en Mostrador'

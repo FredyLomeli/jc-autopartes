@@ -127,6 +127,7 @@ Route::prefix('admin')
             Route::put('/ajustes', [SettingController::class, 'update'])->name('settings.update');
             Route::post('/ajustes/recalcular-precios-web', [SettingController::class, 'recalculateWebPrices'])->name('settings.recalculate-web-prices');
             Route::post('/ajustes/paquetexpress/probar-cotizacion', [SettingController::class, 'testPaquetexpressQuote'])->name('settings.paquetexpress.test-quote');
+            Route::post('/ajustes/paquetexpress/probar-rad-login', [SettingController::class, 'testPaquetexpressRadLogin'])->name('settings.paquetexpress.test-rad-login');
             Route::post('/ajustes/logo', [SettingController::class, 'uploadLogo'])->name('settings.logo.upload');
             Route::delete('/ajustes/logo', [SettingController::class, 'destroyLogo'])->name('settings.logo.destroy');
             Route::post('/ajustes/garantia-pdf', [SettingController::class, 'uploadWarrantyPdf'])->name('settings.warranty-pdf.upload');
@@ -143,6 +144,10 @@ Route::prefix('admin')
             Route::patch('/pedidos/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.update-status');
             Route::post('/pedidos/{order}/confirmar-efectivo', [OrderController::class, 'confirmCashPayment'])->name('orders.confirm-cash-payment');
             Route::post('/pedidos/{order}/reembolsar', [OrderController::class, 'refund'])->name('orders.refund');
+            Route::post('/pedidos/{order}/paquetexpress/guia', [OrderController::class, 'generatePaquetexpressGuide'])->name('orders.paquetexpress.create');
+            Route::get('/pedidos/{order}/paquetexpress/pdf', [OrderController::class, 'downloadPaquetexpressPdf'])->name('orders.paquetexpress.pdf');
+            Route::post('/pedidos/{order}/paquetexpress/cancelar', [OrderController::class, 'cancelPaquetexpressGuide'])->name('orders.paquetexpress.cancel');
+            Route::post('/pedidos/{order}/paquetexpress/recoleccion', [OrderController::class, 'schedulePaquetexpressPickup'])->name('orders.paquetexpress.pickup');
         });
 
         // Reportes (/admin/reportes)

@@ -208,9 +208,9 @@ class AdminDashboardService
         }
 
         $operationalStatuses = match ($role) {
-            User::ROLE_WAREHOUSE => [Order::STATUS_PREPARING, Order::STATUS_READY_FOR_PICKUP, Order::STATUS_PENDING],
-            User::ROLE_SUPPORT => [Order::STATUS_CANCELLED, Order::STATUS_PENDING, Order::STATUS_READY_FOR_PICKUP],
-            default => [Order::STATUS_PENDING, Order::STATUS_PREPARING, Order::STATUS_READY_FOR_PICKUP],
+            User::ROLE_WAREHOUSE => [Order::STATUS_PREPARING, Order::STATUS_READY_TO_SHIP, Order::STATUS_READY_FOR_PICKUP, Order::STATUS_PENDING],
+            User::ROLE_SUPPORT => [Order::STATUS_CANCELLED, Order::STATUS_PENDING, Order::STATUS_READY_TO_SHIP, Order::STATUS_READY_FOR_PICKUP],
+            default => [Order::STATUS_PENDING, Order::STATUS_PREPARING, Order::STATUS_READY_TO_SHIP, Order::STATUS_READY_FOR_PICKUP],
         };
 
         $operationalOrders = $this->fetchOperationalOrders($operationalStatuses);
@@ -286,6 +286,7 @@ class AdminDashboardService
                 'pending' => Order::query()->where('order_status', Order::STATUS_PENDING)->count(),
                 'preparing' => Order::query()->where('order_status', Order::STATUS_PREPARING)->count(),
                 'ready_for_pickup' => Order::query()->where('order_status', Order::STATUS_READY_FOR_PICKUP)->count(),
+                'ready_to_ship' => Order::query()->where('order_status', Order::STATUS_READY_TO_SHIP)->count(),
                 'shipped' => Order::query()->where('order_status', Order::STATUS_SHIPPED)->count(),
                 'cancelled' => Order::query()->where('order_status', Order::STATUS_CANCELLED)->count(),
             ];
@@ -294,6 +295,7 @@ class AdminDashboardService
                 'pending' => 0,
                 'preparing' => 0,
                 'ready_for_pickup' => 0,
+                'ready_to_ship' => 0,
                 'shipped' => 0,
                 'cancelled' => 0,
             ];
@@ -307,7 +309,7 @@ class AdminDashboardService
      */
     private function buildSalesKpis(array $crm, array $orders, bool $crmEnabled): array
     {
-        $activeOrders = $orders['pending'] + $orders['preparing'] + $orders['ready_for_pickup'];
+        $activeOrders = $orders['pending'] + $orders['preparing'] + $orders['ready_for_pickup'] + $orders['ready_to_ship'];
 
         if (! $crmEnabled) {
             return [

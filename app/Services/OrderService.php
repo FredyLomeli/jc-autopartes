@@ -521,7 +521,7 @@ class OrderService
                 ? Order::PAYMENT_REFUNDED
                 : Order::PAYMENT_PARTIALLY_REFUNDED;
 
-            if ($becomesFullyRefunded && ! $lockedOrder->isCancelled() && ($didRestock || in_array($lockedOrder->order_status, [Order::STATUS_PENDING, Order::STATUS_PREPARING, Order::STATUS_READY_FOR_PICKUP], true))) {
+            if ($becomesFullyRefunded && ! $lockedOrder->isCancelled() && ($didRestock || in_array($lockedOrder->order_status, [Order::STATUS_PENDING, Order::STATUS_PREPARING, Order::STATUS_READY_FOR_PICKUP, Order::STATUS_READY_TO_SHIP], true))) {
                 $lockedOrder->order_status = Order::STATUS_CANCELLED;
                 $lockedOrder->cancelled_at = $lockedOrder->cancelled_at ?? now();
                 $metadata['cancellation_reason'] = $metadata['cancellation_reason'] ?? $cleanReason;

@@ -1,8 +1,8 @@
 # Integración API Paquetexpress — Especificación Completa y Plan (Bloque D)
 
-**Última actualización:** 27 de diciembre de 2026 (Slice D1 **Completado — QA Aprobado**; siguiente paso: Slice D3)  
+**Última actualización:** 27 de diciembre de 2026 (Slices D1 y D3 Completados — QA Aprobado)  
 **Rama activa:** `feat/meli-sync-real`  
-**Estado:** **Slice D1 Completado (QA Aprobado en vivo contra `qaglp`)** — listo para planear **Slice D3**.  
+**Estado:** **Slices D1 y D3 QA Aprobados** (PDF Hoja Carta, sin `4×6"` ni ZPL en UI; candado `paid` + `ready_to_ship`). **Siguiente paso:** **Slice D4 (Trazabilidad v3)**.  
 **Bitácora de acuerdos:** [registro_decisiones.md](registro_decisiones.md)  
 **Estado general del proyecto:** [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md)
 
@@ -150,10 +150,10 @@ Fuentes revisadas:
 - Auth: `header.security` con `user`, `type: 0`, `token` (JWT 30 s).
 - `body.request.data[0]`: `numbPack` (string), `planCollDate` (epoch ms), `hourFrom`, `hourTo`, `guiaNo` (uno o varios separados por coma), `radGuiaAddrDTOList: []`.
 - Response exitoso: `data: "OR..."`.
-- *Discrepancia a validar en QA (Slice D3):* el PDF muestra `hourFrom`/`hourTo` en ms desde medianoche (`46800000`–`50400000`) y `planCollDate` epoch ms; el Postman QA envía `planCollDate` y `hourFrom` como epoch ms completo y `hourTo: 0`.
+- *Validado en QA en vivo (Slice D3):* las órdenes `OR113739913` (`JC-2026-00011`) y `OR113739914` (`JC-2026-00012`) confirmaron el formato oficial del PDF (`planCollDate` epoch ms al inicio del día y `hourFrom`/`hourTo` en ms desde medianoche en `America/Mexico_City`), pese a la variante de Postman QA.
 
 ### 3.6 Trazabilidad — `GET /ptxws/rest/api/v3/guia/historico/{rastreo}/{token}`
-- Auth: JWT de login en el path `{token}`.
+- Auth: token en el path `{token}`. En el Postman QA se utiliza un JWT estático dedicado (`PAQUETEXPRESS_TRACKING_TOKEN`, payload `{"iss": ...}` sin campo `exp`), distinto de `PAQUETEXPRESS_QUOTER_TOKEN` y del JWT de 30 s del login RAD (con fallback al JWT de login RAD si no se define token estático).
 - Devuelve arreglo de eventos con: `fecha`, `hora`, `sucursal`, `status`, `eventoId`, `eventoDescripcion`, `eventoImagen`, `sucursalOrigen`, `sucursalDestino`, `promesa`, `ciudadDestino`, `ciudadEvento`, `guia`, `rastreo`, `referencia`, `tipoEntrega` (`ENT_EAD` / `ENT_OCU`), `fechahora` (epoch ms).
 - **Catálogo `StatusList_Tracking v4.9.xlsx` (30 claves principales):**
   - Ciclo normal: `SWB` (Documentación WS), `HCP` (RAD planeada), `HCM` (Recolección realizada), `HCA` (Confirmación en almacén origen), `TRN` (En tránsito), `WHU` (Recibida en sucursal), `HTC` (En ruta EAD), `OTN` (Entrega a operador logístico), `HDC` (Entregada a domicilio), `BDL` (Entregada ocurre en sucursal).
@@ -222,5 +222,5 @@ docker exec -i jc-autopartes-app php artisan test tests/Feature/PaquetexpressQuo
 |---|---|---|
 | **D1** | `PaquetexpressQuoteProvider` + `ShippingQuoteManager` + ajustes en `/admin/ajustes` + botón de prueba QA/Real + ajuste de doble IVA + UX de checkout | **Completado — QA Aprobado (27 dic 2026)** |
 | **D2** | Consulta/validación de colonia exacta en checkout | **No requerido para cotizar** (QA aceptó cotizar por C.P. sin colonia exacta; la separación calle/número exterior se cubrirá directamente dentro de **Slice D3**). |
-| **D3** | Emisión de Carta Porte / Guía (`POST /rad/v1/guia`), descarga/visor PDF (carta y `4×6"`) o ZPL (`infotrack`), cancelación (`cancelguia`) y orden de recolección (`rad/v1/order`) desde `/admin/pedidos/{id}` | Requiere `productIdSAT` por defecto, login Base64 con JWT de 30 s y validar formato `hourFrom`/`hourTo` en QA. |
+| **D3** | Emisión de Carta Porte / Guía (`POST /rad/v1/guia`), **PDF Hoja Carta** (`GenCartaPorte?trackingNoGen=...`), cancelación (`cancelguia`) y orden de recolección (`rad/v1/order`) desde `/admin/pedidos/{id}` + botón **Probar Login RAD** | **Completado — QA Aprobado (27 dic 2026)** *(PDF Hoja Carta, sin `4×6"` ni ZPL; candado `paid` + `ready_to_ship`, layout móvil corregido y flujo `OR...` + cancelación validados en vivo.)* |
 | **D4** | Trazabilidad (`GET /ptxws/rest/api/v3/guia/historico/{rastreo}/{token}`) con mapeo de los 30 estatus de `StatusList_Tracking v4.9.xlsx` en `/admin/pedidos/{id}` y seguimiento del cliente | Posterior a Slice D3. |

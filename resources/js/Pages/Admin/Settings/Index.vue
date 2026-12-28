@@ -85,6 +85,9 @@ const props = defineProps({
             base_url: 'https://qaglp.paquetexpress.com.mx',
             origin_zip: '47656',
             origin_colony: 'LOS ADOBES',
+            default_sat_key: '01010101',
+            default_packaging: 'PACKETS',
+            packaging_options: { PACKETS: 'Caja (PACKETS)' },
             insurance_enabled: false,
             has_quoter_credentials: false,
             has_rad_credentials: false,
@@ -362,6 +365,32 @@ const runPaquetexpressTestQuote = async () => {
 const formatMxn = (value) => {
     const num = Number(value || 0);
     return '$' + num.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MXN';
+};
+
+const pqxRadLoading = ref(false);
+const pqxRadResult = ref(null);
+const pqxRadError = ref('');
+
+const runPaquetexpressRadTest = async () => {
+    pqxRadLoading.value = true;
+    pqxRadResult.value = null;
+    pqxRadError.value = '';
+
+    try {
+        const { data } = await window.axios.post(
+            route('admin.settings.paquetexpress.test-rad-login'),
+            { env: form.settings.paquetexpress_env || 'qa' }
+        );
+        if (data?.ok) {
+            pqxRadResult.value = data;
+        } else {
+            pqxRadError.value = data?.message || 'No se pudo autenticar en RAD.';
+        }
+    } catch (error) {
+        pqxRadError.value = error?.response?.data?.message || 'Error al probar la autenticación RAD de Paquetexpress.';
+    } finally {
+        pqxRadLoading.value = false;
+    }
 };
 </script>
 
@@ -1406,25 +1435,141 @@ const formatMxn = (value) => {
                     </div>
                 </label>
 
+                <!-- Datos de Origen y Carta Porte (RAD) -->
+                <div class="pt-4 border-t border-gray-200 space-y-4">
+                    <div>
+                        <h3 class="text-sm font-extrabold text-dark">Datos de Origen y Carta Porte (Emisión de Guías RAD)</h3>
+                        <p class="text-xs text-gray-500">
+                            Se utilizan como remitente y valores predeterminados al emitir Carta Porte desde <code>/admin/pedidos/{id}</code>.
+                        </p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="lg:col-span-2">
+                            <label for="pqx-origin-street" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Calle Origen
+                            </label>
+                            <input
+                                id="pqx-origin-street"
+                                v-model="form.settings.paquetexpress_origin_street"
+                                type="text"
+                                placeholder="BERTHA PADILLA GUTIERREZ"
+                                class="w-full rounded-base border-gray-300 text-sm uppercase focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div>
+                            <label for="pqx-origin-ext" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                No. Exterior
+                            </label>
+                            <input
+                                id="pqx-origin-ext"
+                                v-model="form.settings.paquetexpress_origin_ext_number"
+                                type="text"
+                                placeholder="2020"
+                                class="w-full rounded-base border-gray-300 text-sm font-mono uppercase focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div>
+                            <label for="pqx-default-packaging" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Embalaje por Defecto
+                            </label>
+                            <select
+                                id="pqx-default-packaging"
+                                v-model="form.settings.paquetexpress_default_packaging"
+                                class="w-full rounded-base border-gray-300 text-sm font-bold focus:border-primary focus:ring-primary"
+                            >
+                                <option
+                                    v-for="(label, code) in paquetexpressStatus.packaging_options"
+                                    :key="code"
+                                    :value="code"
+                                >
+                                    {{ label }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="pqx-origin-city" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Ciudad / Municipio Origen
+                            </label>
+                            <input
+                                id="pqx-origin-city"
+                                v-model="form.settings.paquetexpress_origin_city"
+                                type="text"
+                                placeholder="TEPATITLAN DE MORELOS"
+                                class="w-full rounded-base border-gray-300 text-sm uppercase focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div>
+                            <label for="pqx-origin-state" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Estado Origen
+                            </label>
+                            <input
+                                id="pqx-origin-state"
+                                v-model="form.settings.paquetexpress_origin_state"
+                                type="text"
+                                placeholder="JALISCO"
+                                class="w-full rounded-base border-gray-300 text-sm uppercase focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+
+                        <div class="lg:col-span-2">
+                            <label for="pqx-default-sat" class="block text-xs font-bold text-gray-700 uppercase mb-1">
+                                Clave SAT por Defecto (<code>productIdSAT</code>, 8 dígitos)
+                            </label>
+                            <input
+                                id="pqx-default-sat"
+                                v-model="form.settings.paquetexpress_default_sat_key"
+                                type="text"
+                                maxlength="8"
+                                placeholder="01010101"
+                                class="w-full rounded-base border-gray-300 text-sm font-mono focus:border-primary focus:ring-primary"
+                            />
+                            <p class="text-[11px] text-gray-500 mt-1">
+                                Requisito de Carta Porte del SAT para describir la mercancía. En QA funciona <code>01010101</code>; en producción puedes indicar una clave general de autopartes (ej. <code>25170000</code>).
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Estado de credenciales en .env (sin mostrar secretos) -->
-                <div class="rounded-base bg-surface border border-border p-4 text-xs space-y-2">
+                <div class="rounded-base bg-surface border border-border p-4 text-xs space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="text-[11px] font-bold uppercase text-gray-500">Estado de Credenciales en Servidor (<code>.env</code>)</span>
                         <code class="text-[11px] text-gray-700 font-mono break-all">{{ paquetexpressStatus.base_url }}</code>
                     </div>
-                    <div class="flex flex-wrap gap-4 pt-1 border-t border-border/70">
-                        <span>
-                            Cotizador (<code>getQuotation</code>):
-                            <strong :class="paquetexpressStatus.has_quoter_credentials ? 'text-emerald-700' : 'text-amber-700'">
-                                {{ paquetexpressStatus.has_quoter_credentials ? 'Configurado' : 'Pendiente' }}
-                            </strong>
-                        </span>
-                        <span>
-                            RAD / Guías / ZPL / Trazabilidad (Slice D3):
-                            <strong :class="paquetexpressStatus.has_rad_credentials ? 'text-emerald-700' : 'text-amber-700'">
-                                {{ paquetexpressStatus.has_rad_credentials ? 'Configurado' : 'Pendiente' }}
-                            </strong>
-                        </span>
+                    <div class="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-border/70">
+                        <div class="flex flex-wrap gap-4">
+                            <span>
+                                Cotizador (<code>getQuotation</code>):
+                                <strong :class="paquetexpressStatus.has_quoter_credentials ? 'text-emerald-700' : 'text-amber-700'">
+                                    {{ paquetexpressStatus.has_quoter_credentials ? 'Configurado' : 'Pendiente' }}
+                                </strong>
+                            </span>
+                            <span>
+                                RAD / Guías / Recolección (Slice D3):
+                                <strong :class="paquetexpressStatus.has_rad_credentials ? 'text-emerald-700' : 'text-amber-700'">
+                                    {{ paquetexpressStatus.has_rad_credentials ? 'Configurado' : 'Pendiente' }}
+                                </strong>
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            @click="runPaquetexpressRadTest"
+                            :disabled="pqxRadLoading || !paquetexpressStatus.has_rad_credentials"
+                            class="px-3 py-1.5 rounded-base border border-border bg-white hover:bg-gray-100 text-dark font-bold text-[11px] transition disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ pqxRadLoading ? 'Validando RAD...' : 'Probar Login RAD' }}
+                        </button>
+                    </div>
+                    <div v-if="pqxRadResult" class="rounded bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-semibold">
+                        {{ pqxRadResult.message }} <span v-if="pqxRadResult.latency" class="font-normal text-emerald-700">({{ pqxRadResult.latency }})</span>
+                    </div>
+                    <div v-if="pqxRadError" class="rounded bg-rose-50 border border-rose-200 px-3 py-2 text-rose-800 font-semibold">
+                        {{ pqxRadError }}
                     </div>
                     <p class="text-[11px] text-gray-500 pt-1">
                         Variables esperadas en <code>.env</code>: <code>PAQUETEXPRESS_QUOTER_USER</code>, <code>PAQUETEXPRESS_QUOTER_PASSWORD</code>, <code>PAQUETEXPRESS_QUOTER_TYPE</code>, <code>PAQUETEXPRESS_QUOTER_TOKEN</code>, <code>PAQUETEXPRESS_RAD_USER</code>, <code>PAQUETEXPRESS_RAD_PASSWORD_BASE64</code>, <code>PAQUETEXPRESS_CLIENT_ID</code>.

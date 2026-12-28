@@ -28,6 +28,7 @@ class OrderStatusUpdatedCustomerMail extends Mailable
         $subject = match ($this->order->order_status) {
             Order::STATUS_PREPARING => "Tu pedido {$this->order->order_number} ya se está alistando en {$businessName}",
             Order::STATUS_READY_FOR_PICKUP => "¡Listo para recoger! Tu orden {$this->order->order_number} te espera en {$businessName}",
+            Order::STATUS_READY_TO_SHIP => "Tu pedido {$this->order->order_number} ya está empacado y listo para embarque en {$businessName}",
             Order::STATUS_SHIPPED => "¡Pedido enviado! Tu orden {$this->order->order_number} ya está en paquetería",
             Order::STATUS_DELIVERED => "Pedido {$this->order->order_number} entregado — Gracias por tu compra en {$businessName}",
             Order::STATUS_CANCELLED => "Aviso de cancelación — Pedido {$this->order->order_number} en {$businessName}",

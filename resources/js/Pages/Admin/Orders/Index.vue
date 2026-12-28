@@ -80,6 +80,8 @@ const getOrderStatusBadgeClass = (status) => {
             return 'bg-blue-100 text-blue-800 border-blue-200';
         case 'ready_for_pickup':
             return 'bg-teal-100 text-teal-800 border-teal-200';
+        case 'ready_to_ship':
+            return 'bg-sky-100 text-sky-800 border-sky-200';
         case 'shipped':
             return 'bg-indigo-100 text-indigo-800 border-indigo-200';
         case 'delivered':
@@ -194,6 +196,7 @@ const getOrderStatusBadgeClass = (status) => {
                         <option value="pending">Pendiente</option>
                         <option value="preparing">En preparación</option>
                         <option value="ready_for_pickup">Listo para recoger</option>
+                        <option value="ready_to_ship">Listo para embarcar</option>
                         <option value="shipped">Enviado con guía</option>
                         <option value="delivered">Entregado</option>
                         <option value="cancelled">Cancelado</option>

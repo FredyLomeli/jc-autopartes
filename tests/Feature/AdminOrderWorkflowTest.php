@@ -96,6 +96,12 @@ class AdminOrderWorkflowTest extends TestCase
 
         $this->actingAs($admin)
             ->patch("/admin/pedidos/{$order->id}/status", [
+                'order_status' => Order::STATUS_READY_TO_SHIP,
+            ])
+            ->assertSessionHasErrors('order_status');
+
+        $this->actingAs($admin)
+            ->patch("/admin/pedidos/{$order->id}/status", [
                 'order_status' => Order::STATUS_READY_FOR_PICKUP,
                 'notes' => 'Pieza revisada y esperando en ventanilla 2',
             ])
@@ -124,6 +130,18 @@ class AdminOrderWorkflowTest extends TestCase
                 'order_status' => Order::STATUS_READY_FOR_PICKUP,
             ])
             ->assertSessionHasErrors('order_status');
+
+        $this->actingAs($admin)
+            ->patch("/admin/pedidos/{$order->id}/status", [
+                'order_status' => Order::STATUS_READY_TO_SHIP,
+                'notify_customer' => false,
+            ])
+            ->assertRedirect();
+
+        $order->refresh();
+        $this->assertSame(Order::STATUS_READY_TO_SHIP, $order->order_status);
+        $this->assertSame('Listo para Embarcar', $order->orderStatusLabel());
+        Mail::assertNothingSent();
 
         $this->actingAs($admin)
             ->patch("/admin/pedidos/{$order->id}/status", [

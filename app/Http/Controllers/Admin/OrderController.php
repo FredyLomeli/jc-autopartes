@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Services\AdminOrderService;
 use App\Services\CompanySettingService;
+use App\Services\Shipping\PaquetexpressShipmentService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -45,10 +47,19 @@ class OrderController extends Controller
     public function show(Order $order): Response
     {
         $orderDetails = $this->adminOrderService->getOrderDetails($order);
+        $pqxConfig = app(CompanySettingService::class)->getPaquetexpressConfig();
 
         return Inertia::render('Admin/Orders/Show', [
             'order' => $orderDetails,
             'business' => app(CompanySettingService::class)->getBusinessProfile(),
+            'paquetexpressMeta' => [
+                'env' => $pqxConfig['env'],
+                'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
+                'default_sat_key' => $pqxConfig['default_sat_key'],
+                'default_packaging' => $pqxConfig['default_packaging'],
+                'insurance_enabled' => $pqxConfig['insurance_enabled'],
+                'packaging_options' => PaquetexpressShipmentService::PACKAGING_OPTIONS,
+            ],
         ]);
     }
 
@@ -113,5 +124,112 @@ class OrderController extends Controller
         } catch (\InvalidArgumentException|\RuntimeException $e) {
             return redirect()->back()->withErrors(['refund' => $e->getMessage()]);
         }
+    }
+
+    public function generatePaquetexpressGuide(Request $request, Order $order): RedirectResponse
+    {
+        $validated = $request->validate([
+            'destination.street' => ['required', 'string', 'max:80'],
+            'destination.ext_number' => ['required', 'string', 'max:15'],
+            'destination.neighborhood' => ['required', 'string', 'max:60'],
+            'destination.city' => ['required', 'string', 'max:60'],
+            'destination.state' => ['required', 'string', 'max:60'],
+            'destination.postal_code' => ['required', 'regex:/^[0-9]{5}$/'],
+            'destination.contact_name' => ['required', 'string', 'max:100'],
+            'destination.phone' => ['required', 'string', 'min:10', 'max:20'],
+            'destination.email' => ['nullable', 'email', 'max:100'],
+            'destination.notes' => ['nullable', 'string', 'max:200'],
+            'packages' => ['required', 'array', 'min:1', 'max:20'],
+            'packages.*.srvc_id' => ['required', 'string', Rule::in(array_keys(PaquetexpressShipmentService::PACKAGING_OPTIONS))],
+            'packages.*.product_id_sat' => ['required', 'regex:/^[0-9]{8}$/'],
+            'packages.*.weight_kg' => ['required', 'numeric', 'min:0.1', 'max:9999'],
+            'packages.*.length_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'packages.*.width_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'packages.*.height_cm' => ['required', 'numeric', 'min:1', 'max:500'],
+            'packages.*.quantity' => ['required', 'integer', 'min:1', 'max:99'],
+            'packages.*.content' => ['required', 'string', 'max:100'],
+            'insurance_enabled' => ['nullable', 'boolean'],
+            'declared_value' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
+            'mark_as_shipped' => ['nullable', 'boolean'],
+            'notify_customer' => ['nullable', 'boolean'],
+        ], [
+            'destination.street.required' => 'La calle destino es obligatoria.',
+            'destination.ext_number.required' => 'El número exterior es obligatorio (usa S/N si no aplica).',
+            'destination.postal_code.regex' => 'El Código Postal destino debe tener 5 dígitos.',
+            'packages.*.product_id_sat.regex' => 'Cada clave SAT (productIdSAT) debe constar exactamente de 8 dígitos.',
+        ]);
+
+        $markAsShipped = $request->boolean('mark_as_shipped', false);
+        $notifyCustomer = $markAsShipped && $request->boolean('notify_customer', false);
+
+        $result = $this->adminOrderService->generatePaquetexpressShipment(
+            $order,
+            [
+                'destination' => $validated['destination'],
+                'packages' => $validated['packages'],
+                'insurance_enabled' => $request->boolean('insurance_enabled', false),
+                'declared_value' => (float) ($validated['declared_value'] ?? 0.0),
+            ],
+            $markAsShipped,
+            $notifyCustomer,
+        );
+
+        if (empty($result['ok'])) {
+            return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No fue posible generar la guía de Paquetexpress.']);
+        }
+
+        $tracking = $result['shipment']['tracking_number'] ?? '';
+        $extraMsg = $markAsShipped
+            ? ' y el pedido se marcó como Enviado'
+            : ' (el pedido sigue en preparación hasta que entregues el paquete al chofer)';
+
+        return redirect()->back()->with('success', "Guía Paquetexpress generada correctamente: {$tracking}{$extraMsg}.");
+    }
+
+    public function downloadPaquetexpressPdf(Order $order): HttpResponse|RedirectResponse
+    {
+        $result = $this->adminOrderService->downloadPaquetexpressLabelPdf($order);
+
+        if (empty($result['ok'])) {
+            return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No se pudo descargar el PDF de la Carta Porte.']);
+        }
+
+        return response($result['content'], 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $result['filename'] . '"',
+        ]);
+    }
+
+    public function cancelPaquetexpressGuide(Order $order): RedirectResponse
+    {
+        $result = $this->adminOrderService->cancelPaquetexpressShipment($order);
+
+        if (empty($result['ok'])) {
+            return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No fue posible cancelar la guía de Paquetexpress.']);
+        }
+
+        return redirect()->back()->with('success', $result['message'] ?? 'Guía cancelada correctamente. Ya puedes emitir una nueva si lo necesitas.');
+    }
+
+    public function schedulePaquetexpressPickup(Request $request, Order $order): RedirectResponse
+    {
+        $validated = $request->validate([
+            'pickup_date' => ['required', 'date_format:Y-m-d'],
+            'hour_from' => ['required', 'date_format:H:i'],
+            'hour_to' => ['required', 'date_format:H:i', 'after:hour_from'],
+        ], [
+            'pickup_date.required' => 'Selecciona la fecha de recolección.',
+            'hour_to.after' => 'La hora final debe ser posterior a la hora inicial.',
+        ]);
+
+        $result = $this->adminOrderService->schedulePaquetexpressPickup($order, $validated);
+
+        if (empty($result['ok'])) {
+            return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No fue posible programar la recolección.']);
+        }
+
+        $folio = $result['pickup_order']['order_number'] ?? '';
+
+        return redirect()->back()->with('success', "Orden de recolección programada correctamente: {$folio}.");
     }
 }

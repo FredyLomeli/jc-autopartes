@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Contracts\ShippingLabelProvider;
 use App\Models\Order;
+use App\Services\Shipping\PaquetexpressShipmentService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
@@ -10,10 +12,15 @@ use Throwable;
 
 class AdminOrderService
 {
+    private readonly ShippingLabelProvider $shippingLabelProvider;
+
     public function __construct(
         private readonly OrderService $orderService,
         private readonly PriceService $priceService,
-    ) {}
+        ?ShippingLabelProvider $shippingLabelProvider = null,
+    ) {
+        $this->shippingLabelProvider = $shippingLabelProvider ?? app(ShippingLabelProvider::class);
+    }
 
     /**
      * Obtiene el listado paginado y filtrado de pedidos para el panel administrativo.
@@ -188,6 +195,7 @@ class AdminOrderService
             'customer_phone' => $order->customer_phone,
             'delivery_method' => $order->delivery_method,
             'delivery_method_label' => $order->deliveryMethodLabel(),
+            'delivery_variant' => $order->deliveryVariant(),
             'shipping_address' => $order->shipping_address,
             'shipping_neighborhood' => $order->shipping_neighborhood,
             'shipping_city' => $order->shipping_city,
@@ -222,19 +230,26 @@ class AdminOrderService
             'is_cash_on_pickup' => $order->isCashOnPickup(),
             'tracking_carrier' => $order->trackingCarrier(),
             'tracking_number' => $order->trackingNumber(),
+            'paquetexpress_shipment' => $order->metadata['paquetexpress_shipment'] ?? null,
+            'paquetexpress_shipment_history' => array_values((array) ($order->metadata['paquetexpress_shipment_history'] ?? [])),
+            'paquetexpress_draft_destination' => $this->buildPaquetexpressDraftDestination($order),
+            'paquetexpress_draft_packages' => $this->buildPaquetexpressDraftPackages($order),
+            'can_generate_paquetexpress_guide' => $order->isShipping()
+                && $order->isPaid()
+                && $order->order_status === Order::STATUS_READY_TO_SHIP
+                && empty($order->metadata['paquetexpress_shipment']),
+            'can_mark_ready_to_ship' => $order->isShipping()
+                && $order->isPaid()
+                && in_array($order->order_status, [Order::STATUS_PENDING, Order::STATUS_PREPARING], true)
+                && empty($order->metadata['paquetexpress_shipment']),
             'order_status' => $order->order_status,
             'order_status_label' => $order->orderStatusLabel(),
             'allowed_order_statuses' => collect($order->allowedOrderStatuses())->map(fn (string $status) => [
                 'value' => $status,
                 'label' => Order::statusLabel($status, $order->delivery_method),
             ])->all(),
-            'tracking_carrier' => $order->trackingCarrier(),
-            'tracking_number' => $order->trackingNumber(),
             'admin_notes' => $order->adminNotes(),
             'cancellation_reason' => $order->cancellationReason(),
-            'payment_gateway' => $order->payment_gateway,
-            'payment_gateway_label' => $order->paymentGatewayLabel(),
-            'is_cash_on_pickup' => $order->isCashOnPickup(),
             'can_confirm_cash_payment' => $order->isCashOnPickup() && $order->isPendingPayment() && ! $order->isCancelled(),
             'refunded_amount' => $order->refundedAmount(),
             'formatted_refunded_amount' => $this->priceService->format($order->refundedAmount()),
@@ -350,6 +365,275 @@ class AdminOrderService
         ?int $adminUserId = null,
     ): Order {
         return $this->orderService->refundOrder($order, $amount, $reason, $restockItems, $adminUserId);
+    }
+
+    /**
+     * Genera una guía / Carta Porte de Paquetexpress para un pedido de envío.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function generatePaquetexpressShipment(
+        Order $order,
+        array $payload,
+        bool $markAsShipped = false,
+        bool $notifyCustomer = false,
+    ): array {
+        if ($order->isPickup()) {
+            return [
+                'ok' => false,
+                'message' => 'No se puede emitir guía de paquetería para un pedido de recolección en mostrador.',
+            ];
+        }
+
+        if ($order->isCancelled()) {
+            return [
+                'ok' => false,
+                'message' => 'No se puede emitir guía de paquetería para un pedido cancelado.',
+            ];
+        }
+
+        if (! $order->isPaid()) {
+            return [
+                'ok' => false,
+                'message' => 'El pedido debe estar pagado antes de emitir la guía Paquetexpress.',
+            ];
+        }
+
+        if ($order->order_status !== Order::STATUS_READY_TO_SHIP) {
+            return [
+                'ok' => false,
+                'message' => 'Cambia primero el estado del pedido a «Listo para Embarcar» una vez empacada la refacción para generar la guía.',
+            ];
+        }
+
+        $activeShipment = $order->metadata['paquetexpress_shipment'] ?? null;
+        if (is_array($activeShipment) && ($activeShipment['status'] ?? '') === 'active' && ! empty($activeShipment['tracking_number'])) {
+            return [
+                'ok' => false,
+                'message' => "Este pedido ya cuenta con una guía activa ({$activeShipment['tracking_number']}). Cancélala primero si necesitas re-emitir.",
+            ];
+        }
+
+        $result = $this->shippingLabelProvider->createShipment($order, $payload);
+        if (empty($result['ok'])) {
+            return $result;
+        }
+
+        $trackingNumber = (string) $result['tracking_number'];
+        $shipmentRecord = [
+            'status' => 'active',
+            'tracking_number' => $trackingNumber,
+            'folio_letter_porte' => (string) ($result['folio_letter_porte'] ?? ''),
+            'env' => (string) ($result['env'] ?? 'qa'),
+            'delivery_variant' => (string) ($result['delivery_variant'] ?? $order->deliveryVariant()),
+            'insurance_applied' => (bool) ($result['insurance_applied'] ?? false),
+            'declared_value' => (float) ($result['declared_value'] ?? 0.0),
+            'packages_count' => (int) ($result['packages_count'] ?? 1),
+            'additional_data' => $result['additional_data'] ?? [],
+            'latency' => $result['latency'] ?? null,
+            'created_at' => now('America/Mexico_City')->toIso8601String(),
+            'created_at_formatted' => now('America/Mexico_City')->format('d/m/Y H:i'),
+            'pickup_order' => null,
+        ];
+
+        $metadata = $order->metadata ?? [];
+        $metadata['paquetexpress_shipment'] = $shipmentRecord;
+        $metadata['tracking_carrier'] = 'Paquetexpress';
+        $metadata['tracking_number'] = $trackingNumber;
+        $order->metadata = $metadata;
+        $order->save();
+
+        if ($markAsShipped) {
+            $this->updateOrderStatus(
+                $order->fresh(),
+                Order::STATUS_SHIPPED,
+                null,
+                'Paquetexpress',
+                $trackingNumber,
+                $notifyCustomer,
+            );
+        }
+
+        return [
+            'ok' => true,
+            'shipment' => $shipmentRecord,
+        ];
+    }
+
+    /**
+     * Descarga el PDF tamaño hoja carta de la guía activa de Paquetexpress.
+     *
+     * @return array<string, mixed>
+     */
+    public function downloadPaquetexpressLabelPdf(Order $order): array
+    {
+        $shipment = $order->metadata['paquetexpress_shipment'] ?? null;
+        if (! is_array($shipment) || ($shipment['status'] ?? '') !== 'active' || empty($shipment['tracking_number'])) {
+            return [
+                'ok' => false,
+                'message' => 'Este pedido no tiene una guía activa de Paquetexpress para imprimir.',
+            ];
+        }
+
+        return $this->shippingLabelProvider->downloadLabelPdf(
+            (string) $shipment['tracking_number'],
+            isset($shipment['env']) ? (string) $shipment['env'] : null,
+        );
+    }
+
+    /**
+     * Cancela una guía activa de Paquetexpress (antes de recolección) y la mueve al historial.
+     *
+     * @return array<string, mixed>
+     */
+    public function cancelPaquetexpressShipment(Order $order): array
+    {
+        $shipment = $order->metadata['paquetexpress_shipment'] ?? null;
+        if (! is_array($shipment) || ($shipment['status'] ?? '') !== 'active' || empty($shipment['tracking_number'])) {
+            return [
+                'ok' => false,
+                'message' => 'No hay una guía activa de Paquetexpress para cancelar.',
+            ];
+        }
+
+        $trackingNumber = (string) $shipment['tracking_number'];
+        $result = $this->shippingLabelProvider->cancelShipment(
+            $trackingNumber,
+            isset($shipment['env']) ? (string) $shipment['env'] : null,
+        );
+
+        if (empty($result['ok'])) {
+            return $result;
+        }
+
+        $metadata = $order->metadata ?? [];
+        $history = array_values((array) ($metadata['paquetexpress_shipment_history'] ?? []));
+        $cancelledEntry = array_merge($shipment, [
+            'status' => 'cancelled',
+            'cancelled_at' => now('America/Mexico_City')->toIso8601String(),
+            'cancelled_at_formatted' => now('America/Mexico_City')->format('d/m/Y H:i'),
+        ]);
+        array_unshift($history, $cancelledEntry);
+
+        $metadata['paquetexpress_shipment_history'] = $history;
+        $metadata['paquetexpress_shipment'] = null;
+
+        if (($metadata['tracking_number'] ?? null) === $trackingNumber) {
+            unset($metadata['tracking_number']);
+        }
+
+        $order->metadata = $metadata;
+        $order->save();
+
+        return [
+            'ok' => true,
+            'message' => (string) ($result['message'] ?? 'Guía cancelada correctamente.'),
+        ];
+    }
+
+    /**
+     * Programa una orden de recolección a domicilio (RAD) para la guía activa del pedido.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public function schedulePaquetexpressPickup(Order $order, array $options): array
+    {
+        $shipment = $order->metadata['paquetexpress_shipment'] ?? null;
+        if (! is_array($shipment) || ($shipment['status'] ?? '') !== 'active' || empty($shipment['tracking_number'])) {
+            return [
+                'ok' => false,
+                'message' => 'Primero genera la guía de Paquetexpress antes de programar la recolección.',
+            ];
+        }
+
+        $result = $this->shippingLabelProvider->schedulePickup(
+            (string) $shipment['tracking_number'],
+            max(1, (int) ($shipment['packages_count'] ?? 1)),
+            array_merge($options, [
+                'env' => $shipment['env'] ?? null,
+            ]),
+        );
+
+        if (empty($result['ok'])) {
+            return $result;
+        }
+
+        $pickupOrder = [
+            'order_number' => (string) $result['pickup_order_number'],
+            'pickup_date' => (string) ($result['pickup_date'] ?? ''),
+            'hour_from' => (string) ($result['hour_from'] ?? ''),
+            'hour_to' => (string) ($result['hour_to'] ?? ''),
+            'scheduled_at' => now('America/Mexico_City')->format('d/m/Y H:i'),
+        ];
+
+        $metadata = $order->metadata ?? [];
+        $metadata['paquetexpress_shipment']['pickup_order'] = $pickupOrder;
+        $order->metadata = $metadata;
+        $order->save();
+
+        return [
+            'ok' => true,
+            'pickup_order' => $pickupOrder,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function buildPaquetexpressDraftDestination(Order $order): array
+    {
+        $split = PaquetexpressShipmentService::splitStreetAndNumber($order->shipping_address);
+
+        return [
+            'street' => $split['street'],
+            'ext_number' => $split['ext_number'],
+            'neighborhood' => (string) ($order->shipping_neighborhood ?? ''),
+            'city' => (string) ($order->shipping_city ?? ''),
+            'state' => (string) ($order->shipping_state ?? ''),
+            'postal_code' => (string) ($order->shipping_postal_code ?? ''),
+            'notes' => (string) ($order->shipping_notes ?? ''),
+            'contact_name' => (string) ($order->customer_name ?? ''),
+            'phone' => (string) ($order->customer_phone ?? ''),
+            'email' => (string) ($order->customer_email ?? ''),
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildPaquetexpressDraftPackages(Order $order): array
+    {
+        $pqxConfig = app(CompanySettingService::class)->getPaquetexpressConfig();
+        $defaultSat = $pqxConfig['default_sat_key'];
+        $defaultPkg = $pqxConfig['default_packaging'];
+
+        if (! $order->relationLoaded('items')) {
+            return [];
+        }
+
+        $packages = [];
+        foreach ($order->items as $item) {
+            $product = $item->relationLoaded('product') ? $item->product : null;
+            $weightKg = $product && (float) ($product->weight_kg ?? 0) > 0 ? (float) $product->weight_kg : 4.0;
+            $lengthCm = $product && (float) ($product->length_cm ?? 0) > 0 ? (int) ceil((float) $product->length_cm) : 35;
+            $widthCm = $product && (float) ($product->width_cm ?? 0) > 0 ? (int) ceil((float) $product->width_cm) : 30;
+            $heightCm = $product && (float) ($product->height_cm ?? 0) > 0 ? (int) ceil((float) $product->height_cm) : 25;
+
+            $packages[] = [
+                'srvc_id' => $weightKg >= 61.0 ? 'TARIMA' : $defaultPkg,
+                'product_id_sat' => $defaultSat,
+                'weight_kg' => round($weightKg, 3),
+                'length_cm' => $lengthCm,
+                'width_cm' => $widthCm,
+                'height_cm' => $heightCm,
+                'quantity' => max(1, (int) $item->quantity),
+                'content' => mb_substr((string) ($item->product_title ?: 'Refacciones automotrices'), 0, 100),
+            ];
+        }
+
+        return $packages;
     }
 
     /**

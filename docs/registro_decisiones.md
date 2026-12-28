@@ -6,6 +6,47 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-27 23:58` — Cierre de Slice D3 (Paquetexpress Guías / Carta Porte, PDF Carta, Recolección RAD y Cancelación): QA Aprobado y Publicación
+- **Ajustes finales de móvil en `resources/js/Pages/Admin/Orders/Show.vue`:**
+  - Corregido el desborde horizontal en móvil agregando `min-w-0` a las columnas principales (`lg:col-span-8` / `lg:col-span-4`), `w-full` + `break-words` en el título de la refacción (retirando `truncate`), `break-all` en el ID de Mercado Pago y `sm:text-right` en fecha/hora de la orden de recolección RAD.
+- **Validación QA en vivo confirmada (`qaglp`):**
+  - `JC-2026-00011`: emisión `TPT01WE0000008` / rastreo `11168706327`, PDF hoja carta, recolección RAD `OR113739913` (`2026-12-28`, `09:00–14:00 hrs`) y cancelación enviada al historial.
+  - `JC-2026-00012`: verificado candado de pago + botón **«Marcar como Listo para Embarcar»** (`ready_to_ship`), diseño móvil limpio sin recorte, emisión `TPT01WE0000009` / rastreo `11168706336`, recolección RAD `OR113739914` y cancelación al historial. *(Estado temporal `payment_status = paid` revertido a `pending_payment` al finalizar QA).*
+  - Confirmado que `/rad/v1/order` acepta `hourFrom`/`hourTo` en ms desde medianoche en hora de México (`America/Mexico_City`), tal como especifica el PDF oficial.
+- **Cierre:** commit y push en `feat/meli-sync-real`; siguiente paso **Slice D4 (Trazabilidad / Tracking v3)**.
+
+---
+
+### `2026-12-27 12:48` — Auditoría PDF QA (`TPT01WE0000008`), Estado Obligatorio «Listo para Embarcar» y Corrección Mobile (Slice D3)
+- **Auditoría del primer PDF QA real (`TPT01WE0000008`, rastreo `11168706327`, pedido `JC-2026-00011`):**
+  - Guía 100% de prueba emitida correctamente en `qaglp` (sin cargo ni recolección real; pendiente probar **Programar Recolección** `OR...` y **Cancelar Guía**).
+  - **Hallazgos de cláusulas legales en Carta Porte / Solicitud de Servicio:**
+    - **Seguro sí cubre piezas usadas:** Cláusula Séptima indemniza *«bienes usados a valor comercial»*, con **0% de deducible en daño/avería** y **20% en robo con violencia** (Zurich Póliza No. `1195467`; `$15.00 + IVA` en este ejemplo para valor declarado de `$930.26`).
+    - **Motores y piezas mecánicas:** Cláusula Cuarta excluye/prohíbe *«motores o vehículos con combustible, motores y piezas mecánicas sin huacal de madera»* → drenar fluidos y seleccionar embalaje `HUACAL` para motores/transmisiones.
+    - Detalles menores de QA: la sucursal `TEPATITLAN` en QA muestra domicilio de Guadalajara (`Calzada González Gallo 535, C.P. 44460`, verificar en producción) y la etiqueta de pág. 3 trunca `2018-2024` del contenido.
+  - Confirmado que la programación de recolección (`RAD` / `/rad/v1/order`) siempre se realiza **después** de emitir la guía porque requiere el `guiaNo`.
+- **Refinamientos implementados en Slice D3:**
+  - Nuevo estado logístico **`ready_to_ship` («Listo para Embarcar»)** exclusivo para envíos (`Order`, `OrderService`, `AdminDashboardService`, `OrderStatusUpdatedCustomerMail`, `customer_status_updated.blade.php`, `Orders/Index.vue`, `Customers/Show.vue` y `Orders/Show.vue`).
+  - Candado obligatorio en UI y backend (`AdminOrderService::getOrderDetails` y `generatePaquetexpressShipment`): exige pedido **`paid`** y **`ready_to_ship`** para emitir guía Paquetexpress, con botón rápido **«Marcar como Listo para Embarcar»** (`notify_customer: false` por defecto).
+  - Corrección responsive en el formulario de emisión de guía de `Orders/Show.vue`: rejilla de destino sin huérfanos en móvil (`order-*` en `grid-cols-2 sm:grid-cols-6`), bulto dividido en 3 filas explícitas (Embalaje/SAT/Cant., Peso/Largo/Ancho/Alto y Contenido a ancho completo) y botones apilados a ancho completo en móvil.
+- **Estado:** En espera de pruebas QA manuales (sin commit aún).
+
+---
+
+### `2026-12-27 10:43` — Slice D3 Implementado: Emisión de Guías / Carta Porte, PDF Hoja Carta, Cancelación y Orden de Recolección
+- **Acuerdos cerrados antes de codificar:**
+  - **Impresión únicamente en PDF Hoja Carta** (`GenCartaPorte?trackingNoGen=...`, omitiendo `4×6"` y ZPL en UI porque almacén aún no cuenta con impresora térmica).
+  - **Clave SAT (`productIdSAT`):** configurable en `/admin/ajustes` (`01010101` por defecto en QA, editable a clave de autopartes en producción) y editable por bulto antes de emitir.
+  - **Flujo operativo manual de almacén:** no emitir guías automáticamente al pagar; al emitir guía desde `/admin/pedidos/{id}` la casilla «Marcar como Enviado y notificar al cliente» inicia **desmarcada por defecto**, dejando el pedido en preparación hasta entregar al chofer.
+  - **Modalidad respetada en Carta Porte:** Domicilio (`RAD + EAD`) y Ocurre (solo `RAD`, sin `EAD`).
+- **Cambios principales:**
+  - Nuevo contrato `app/Contracts/ShippingLabelProvider.php` y servicio `app/Services/Shipping/PaquetexpressShipmentService.php` (enlazado en `AppServiceProvider`): login Base64 con JWT fresco de 30 s, `splitStreetAndNumber()`, emisión, PDF carta proxy, cancelación e historial, y programación de recolección (`OR...`).
+  - `CompanySettingService`, `SettingController`, `routes/web.php` y `Settings/Index.vue`: campos de origen estructurados (`street`, `ext_number`, `city`, `state`), `default_sat_key`, `default_packaging` y botón **Probar Login RAD**.
+  - `AdminOrderService`, `Admin/OrderController` y `Orders/Show.vue`: bloque **Guía Paquetexpress** (emisión manual, PDF carta, recolección `OR...`, cancelación con `ConfirmModal` e historial de guías canceladas).
+- **Validación:** `npm run build` (`7.57s`), PHPUnit (`27 passed, 183 assertions` en `PaquetexpressShipmentServiceTest`, `PaquetexpressQuoteProviderTest`, `AdminOrderWorkflowTest`, `AdminOrderServiceTest`, `CompanySettingServiceTest`) y `php artisan optimize`. En pausa para QA manual (sin commit aún).
+
+---
+
 ### `2026-12-27 10:26` — Cierre de Bloque D (Slice D1): QA Aprobado y Publicación
 - **Validación final confirmada por el usuario:**
   - Persistencia en recarga, recálculo automático al agregar un segundo motor al carrito (regreso a Paso 2 con nuevo costo), desglose de envío en resumen colapsable y pruebas en vivo QA (`qaglp`) aprobadas.

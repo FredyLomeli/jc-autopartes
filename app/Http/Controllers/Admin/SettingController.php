@@ -9,8 +9,10 @@ use App\Services\CompanySettingService;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
 use App\Services\Payments\MercadoPagoOAuthService;
+use App\Contracts\ShippingLabelProvider;
 use App\Services\PriceService;
 use App\Services\Shipping\PaquetexpressQuoteProvider;
+use App\Services\Shipping\PaquetexpressShipmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -85,6 +87,12 @@ class SettingController extends Controller
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_ENV] = $pqxConfig['env'];
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP] = $pqxConfig['origin_zip'];
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY] = $pqxConfig['origin_colony'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STREET] = $pqxConfig['origin_street'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER] = $pqxConfig['origin_ext_number'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_CITY] = $pqxConfig['origin_city'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STATE] = $pqxConfig['origin_state'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY] = $pqxConfig['default_sat_key'];
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING] = $pqxConfig['default_packaging'];
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED] = $pqxConfig['insurance_enabled'] ? '1' : '0';
 
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
@@ -141,6 +149,9 @@ class SettingController extends Controller
                 'base_url' => $pqxConfig['base_url'],
                 'origin_zip' => $pqxConfig['origin_zip'],
                 'origin_colony' => $pqxConfig['origin_colony'],
+                'default_sat_key' => $pqxConfig['default_sat_key'],
+                'default_packaging' => $pqxConfig['default_packaging'],
+                'packaging_options' => PaquetexpressShipmentService::PACKAGING_OPTIONS,
                 'insurance_enabled' => $pqxConfig['insurance_enabled'],
                 'has_quoter_credentials' => $pqxConfig['has_quoter_credentials'],
                 'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
@@ -186,6 +197,12 @@ class SettingController extends Controller
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ENV => ['nullable', 'in:qa,production'],
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP => ['nullable', 'regex:/^[0-9]{5}$/'],
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY => ['nullable', 'string', 'max:80'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STREET => ['nullable', 'string', 'max:80'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER => ['nullable', 'string', 'max:15'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_CITY => ['nullable', 'string', 'max:60'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STATE => ['nullable', 'string', 'max:60'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY => ['nullable', 'regex:/^[0-9]{8}$/'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING => ['nullable', 'string', 'max:20'],
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['nullable'],
         ]);
 
@@ -320,7 +337,22 @@ class SettingController extends Controller
             CompanySettingService::KEY_PAQUETEXPRESS_ENV => ['string', 'Ambiente API Paquetexpress (qa / production)'],
             CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_ZIP => ['string', 'Código Postal de origen Paquetexpress'],
             CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY => ['string', 'Colonia de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STREET => ['string', 'Calle de origen Paquetexpress (Carta Porte)'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER => ['string', 'Número exterior de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_CITY => ['string', 'Ciudad / Municipio de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STATE => ['string', 'Estado de origen Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY => ['string', 'Clave SAT por defecto (productIdSAT)'],
+            CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING => ['string', 'Embalaje por defecto Carta Porte'],
             CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['boolean', 'Activar seguro de cobertura amplia en Paquetexpress'],
+        ];
+
+        $upperKeys = [
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY,
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STREET,
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_EXT_NUMBER,
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_CITY,
+            CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_STATE,
+            CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING,
         ];
 
         foreach ($defs as $key => [$type, $label]) {
@@ -330,7 +362,7 @@ class SettingController extends Controller
 
             if ($key === CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED) {
                 $val = filter_var($settings[$key], FILTER_VALIDATE_BOOL) ? '1' : '0';
-            } elseif ($key === CompanySettingService::KEY_PAQUETEXPRESS_ORIGIN_COLONY) {
+            } elseif (in_array($key, $upperKeys, true)) {
                 $val = mb_strtoupper(trim((string) ($settings[$key] ?? '')));
             } else {
                 $val = trim((string) ($settings[$key] ?? ''));
@@ -344,6 +376,28 @@ class SettingController extends Controller
 
             unset($settings[$key]);
         }
+    }
+
+    /**
+     * Valida autenticación RAD (loginv1/login) sin emitir guías ni afectar pedidos.
+     */
+    public function testPaquetexpressRadLogin(Request $request, ShippingLabelProvider $labelProvider): JsonResponse
+    {
+        $validated = $request->validate([
+            'env' => ['nullable', 'in:qa,production'],
+        ]);
+
+        $result = $labelProvider->testRadLogin($validated['env'] ?? null);
+
+        if (empty($result['ok'])) {
+            return response()->json([
+                'ok' => false,
+                'message' => $result['message'] ?? 'No se pudo autenticar en RAD de Paquetexpress.',
+                'error_code' => $result['error_code'] ?? null,
+            ], 422);
+        }
+
+        return response()->json($result);
     }
 
     /**

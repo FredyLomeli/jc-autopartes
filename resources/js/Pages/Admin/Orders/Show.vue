@@ -1,7 +1,7 @@
 <script setup>
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { confirmDialog } from '@/composables/useConfirm';
 
 const props = defineProps({
@@ -13,6 +13,17 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    paquetexpressMeta: {
+        type: Object,
+        default: () => ({
+            env: 'qa',
+            has_rad_credentials: false,
+            default_sat_key: '01010101',
+            default_packaging: 'PACKETS',
+            insurance_enabled: false,
+            packaging_options: { PACKETS: 'Caja (PACKETS)' },
+        }),
+    },
 });
 
 const statusForm = useForm({
@@ -22,6 +33,168 @@ const statusForm = useForm({
     tracking_number: props.order.tracking_number || '',
     notify_customer: true,
 });
+
+watch(
+    () => [props.order.tracking_carrier, props.order.tracking_number, props.order.order_status],
+    ([carrier, number, status]) => {
+        statusForm.tracking_carrier = carrier || '';
+        statusForm.tracking_number = number || '';
+        statusForm.order_status = status;
+    }
+);
+
+watch(
+    () => statusForm.order_status,
+    (st) => {
+        statusForm.notify_customer = st !== 'ready_to_ship';
+    }
+);
+
+const readyToShipForm = useForm({
+    order_status: 'ready_to_ship',
+    notify_customer: false,
+});
+
+const markReadyToShip = async () => {
+    const ok = await confirmDialog({
+        title: 'Marcar como Listo para Embarcar',
+        message: `¿Confirmas que las refacciones del pedido ${props.order.order_number} ya están empacadas y listas para generar la guía Paquetexpress?`,
+        confirmText: 'Sí, listo para embarcar',
+        variant: 'primary',
+    });
+
+    if (!ok) {
+        return;
+    }
+
+    readyToShipForm.patch(route('admin.orders.update-status', props.order.id), {
+        preserveScroll: true,
+    });
+};
+
+const showGuideForm = ref(false);
+const defaultPickupDate = () => {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+const guideForm = useForm({
+    destination: {
+        street: props.order.paquetexpress_draft_destination?.street || '',
+        ext_number: props.order.paquetexpress_draft_destination?.ext_number || 'S/N',
+        neighborhood: props.order.paquetexpress_draft_destination?.neighborhood || '',
+        city: props.order.paquetexpress_draft_destination?.city || '',
+        state: props.order.paquetexpress_draft_destination?.state || '',
+        postal_code: props.order.paquetexpress_draft_destination?.postal_code || '',
+        contact_name: props.order.paquetexpress_draft_destination?.contact_name || props.order.customer_name || '',
+        phone: props.order.paquetexpress_draft_destination?.phone || props.order.customer_phone || '',
+        email: props.order.paquetexpress_draft_destination?.email || props.order.customer_email || '',
+        notes: props.order.paquetexpress_draft_destination?.notes || '',
+    },
+    packages: Array.isArray(props.order.paquetexpress_draft_packages) && props.order.paquetexpress_draft_packages.length > 0
+        ? props.order.paquetexpress_draft_packages.map((p) => ({ ...p }))
+        : [{
+            srvc_id: props.paquetexpressMeta.default_packaging || 'PACKETS',
+            product_id_sat: props.paquetexpressMeta.default_sat_key || '01010101',
+            weight_kg: 4,
+            length_cm: 35,
+            width_cm: 30,
+            height_cm: 25,
+            quantity: 1,
+            content: 'Refacciones automotrices',
+        }],
+    insurance_enabled: Boolean(props.paquetexpressMeta.insurance_enabled),
+    declared_value: Math.max(0, Number(props.order.items_subtotal || 0) - Number(props.order.discount_amount || 0)),
+    mark_as_shipped: false,
+    notify_customer: false,
+});
+
+const addGuidePackage = () => {
+    guideForm.packages.push({
+        srvc_id: props.paquetexpressMeta.default_packaging || 'PACKETS',
+        product_id_sat: props.paquetexpressMeta.default_sat_key || '01010101',
+        weight_kg: 4,
+        length_cm: 35,
+        width_cm: 30,
+        height_cm: 25,
+        quantity: 1,
+        content: 'Refacciones automotrices',
+    });
+};
+
+const removeGuidePackage = (idx) => {
+    if (guideForm.packages.length > 1) {
+        guideForm.packages.splice(idx, 1);
+    }
+};
+
+const submitGuide = async () => {
+    const modeLabel = props.order.delivery_variant === 'ocurre' ? 'Servicio Ocurre (solo RAD)' : 'Domicilio (RAD + EAD)';
+    const envLabel = (props.paquetexpressMeta.env || 'qa').toUpperCase();
+
+    const ok = await confirmDialog({
+        title: `Generar Guía Paquetexpress (${envLabel})`,
+        message: `¿Confirmas emitir la Carta Porte para el pedido ${props.order.order_number} en modalidad ${modeLabel}?`,
+        confirmText: 'Sí, emitir guía',
+        variant: 'primary',
+    });
+
+    if (!ok) {
+        return;
+    }
+
+    guideForm.post(route('admin.orders.paquetexpress.create', props.order.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showGuideForm.value = false;
+        },
+    });
+};
+
+const cancelGuideForm = useForm({});
+const cancelPaquetexpressGuide = async () => {
+    const tracking = props.order.paquetexpress_shipment?.tracking_number || '';
+    const ok = await confirmDialog({
+        title: `Cancelar guía ${tracking}`,
+        message: 'Solo puedes cancelar la guía mientras Paquetexpress no haya recolectado el paquete. Después podrás emitir una nueva si lo necesitas.',
+        confirmText: 'Sí, cancelar guía',
+        variant: 'danger',
+    });
+
+    if (!ok) {
+        return;
+    }
+
+    cancelGuideForm.post(route('admin.orders.paquetexpress.cancel', props.order.id), {
+        preserveScroll: true,
+    });
+};
+
+const pickupForm = useForm({
+    pickup_date: defaultPickupDate(),
+    hour_from: '11:00',
+    hour_to: '14:00',
+});
+
+const submitPickupOrder = async () => {
+    const ok = await confirmDialog({
+        title: 'Programar Recolección Paquetexpress',
+        message: `¿Solicitar recolección el ${pickupForm.pickup_date} entre ${pickupForm.hour_from} y ${pickupForm.hour_to} hrs para el pedido ${props.order.order_number}?`,
+        confirmText: 'Sí, programar',
+        variant: 'success',
+    });
+
+    if (!ok) {
+        return;
+    }
+
+    pickupForm.post(route('admin.orders.paquetexpress.pickup', props.order.id), {
+        preserveScroll: true,
+    });
+};
 
 const cancellationPresets = [
     'Pieza no localizada en almacén',
@@ -147,6 +320,8 @@ const getOrderStatusBadgeClass = (status) => {
             return 'bg-blue-100 text-blue-800 border-blue-200';
         case 'ready_for_pickup':
             return 'bg-teal-100 text-teal-800 border-teal-200';
+        case 'ready_to_ship':
+            return 'bg-sky-100 text-sky-800 border-sky-200';
         case 'shipped':
             return 'bg-indigo-100 text-indigo-800 border-indigo-200';
         case 'delivered':
@@ -483,7 +658,7 @@ const getOrderStatusBadgeClass = (status) => {
         <!-- Cuadrícula Principal -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <!-- Columna Izquierda: Partidas y Cobro (8 Cols) -->
-            <div class="lg:col-span-8 space-y-6">
+            <div class="lg:col-span-8 min-w-0 space-y-6">
                 <!-- Resumen de Estados del Pedido -->
                 <div class="bg-white rounded-card border border-border p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
                     <div>
@@ -516,6 +691,339 @@ const getOrderStatusBadgeClass = (status) => {
                     </div>
                 </div>
 
+                <!-- Tarjeta Guía Paquetexpress (Carta Porte / PDF Carta / Recolección) -->
+                <div
+                    v-if="order.delivery_method === 'shipping'"
+                    class="bg-white rounded-card border border-border p-5 sm:p-6 shadow-sm space-y-4"
+                >
+                    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+                        <div>
+                            <h2 class="text-base font-extrabold text-dark flex items-center gap-2">
+                                <span>Guía Paquetexpress (Carta Porte)</span>
+                                <span
+                                    class="px-2 py-0.5 rounded text-[10px] font-black uppercase"
+                                    :class="(order.paquetexpress_shipment?.env || paquetexpressMeta.env) === 'production'
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : 'bg-amber-100 text-amber-800'"
+                                >
+                                    {{ (order.paquetexpress_shipment?.env || paquetexpressMeta.env) === 'production' ? 'Producción' : 'QA' }}
+                                </span>
+                            </h2>
+                            <p class="text-xs text-gray-500 mt-0.5">
+                                Modalidad:
+                                <strong>{{ order.delivery_variant === 'ocurre' ? 'Servicio Ocurre (solo RAD)' : 'Envío a Domicilio (RAD + EAD)' }}</strong>
+                            </p>
+                        </div>
+
+                        <button
+                            v-if="order.can_generate_paquetexpress_guide && paquetexpressMeta.has_rad_credentials"
+                            type="button"
+                            @click="showGuideForm = !showGuideForm"
+                            class="w-full sm:w-auto bg-dark hover:bg-gray-800 text-white font-bold px-4 py-2 rounded-base text-xs transition-colors cursor-pointer"
+                        >
+                            {{ showGuideForm ? 'Cerrar Formulario' : 'Generar Guía Paquetexpress' }}
+                        </button>
+                    </div>
+
+                    <!-- Errores API Paquetexpress -->
+                    <div
+                        v-if="$page.props.errors?.paquetexpress"
+                        class="bg-red-50 border border-red-200 text-red-800 rounded-base p-3 text-xs font-semibold"
+                    >
+                        {{ $page.props.errors.paquetexpress }}
+                    </div>
+
+                    <!-- Guía Activa Emitida -->
+                    <div v-if="order.paquetexpress_shipment && order.paquetexpress_shipment.status === 'active'" class="space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-emerald-50/60 border border-emerald-200 rounded-base p-4 text-xs">
+                            <div>
+                                <span class="block text-[10px] font-bold uppercase text-emerald-700">Número de Rastreo</span>
+                                <strong class="font-mono text-sm text-dark">{{ order.paquetexpress_shipment.tracking_number }}</strong>
+                            </div>
+                            <div>
+                                <span class="block text-[10px] font-bold uppercase text-emerald-700">Folio Carta Porte</span>
+                                <strong class="font-mono text-sm text-dark">{{ order.paquetexpress_shipment.folio_letter_porte || '—' }}</strong>
+                            </div>
+                            <div>
+                                <span class="block text-[10px] font-bold uppercase text-emerald-700">Bultos / Emitida</span>
+                                <strong class="text-dark">
+                                    {{ order.paquetexpress_shipment.packages_count || 1 }} pza(s)
+                                    <span v-if="order.paquetexpress_shipment.created_at_formatted" class="font-normal text-gray-600">
+                                        · {{ order.paquetexpress_shipment.created_at_formatted }}
+                                    </span>
+                                </strong>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+                            <a
+                                :href="route('admin.orders.paquetexpress.pdf', order.id)"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="w-full sm:w-auto justify-center bg-primary hover:bg-primary-dark text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                            >
+                                <span>Imprimir / Descargar PDF (Carta)</span>
+                            </a>
+
+                            <button
+                                type="button"
+                                @click="cancelPaquetexpressGuide"
+                                :disabled="cancelGuideForm.processing"
+                                class="w-full sm:w-auto justify-center inline-flex items-center bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold px-3.5 py-2 rounded-base text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                                {{ cancelGuideForm.processing ? 'Cancelando...' : 'Cancelar Guía' }}
+                            </button>
+                        </div>
+
+                        <!-- Orden de Recolección (RAD) -->
+                        <div class="pt-3 border-t border-border space-y-3 text-xs">
+                            <div
+                                v-if="order.paquetexpress_shipment.pickup_order"
+                                class="bg-sky-50 border border-sky-200 rounded-base p-3.5 flex flex-wrap items-center justify-between gap-2"
+                            >
+                                <div>
+                                    <span class="block text-[10px] font-bold uppercase text-sky-700">Orden de Recolección Programada (RAD)</span>
+                                    <strong class="font-mono text-sm text-dark">{{ order.paquetexpress_shipment.pickup_order.order_number }}</strong>
+                                </div>
+                                <div class="sm:text-right text-gray-700">
+                                    <strong>{{ order.paquetexpress_shipment.pickup_order.pickup_date }}</strong>
+                                    <span class="block">{{ order.paquetexpress_shipment.pickup_order.hour_from }} – {{ order.paquetexpress_shipment.pickup_order.hour_to }} hrs</span>
+                                </div>
+                            </div>
+
+                            <form v-else @submit.prevent="submitPickupOrder" class="bg-surface rounded-base border border-border p-3.5 space-y-3">
+                                <span class="block font-extrabold text-dark">Programar Orden de Recolección (RAD)</span>
+                                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Fecha</label>
+                                        <input v-model="pickupForm.pickup_date" type="date" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Desde</label>
+                                        <input v-model="pickupForm.hour_from" type="time" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Hasta</label>
+                                        <input v-model="pickupForm.hour_to" type="time" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        :disabled="pickupForm.processing"
+                                        class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3.5 py-2 rounded-base text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                                    >
+                                        {{ pickupForm.processing ? 'Solicitando...' : 'Programar Recolección' }}
+                                    </button>
+                                </div>
+                                <p v-if="pickupForm.errors.hour_to" class="text-rose-600 font-semibold">{{ pickupForm.errors.hour_to }}</p>
+                            </form>
+                        </div>
+
+                        <p v-if="order.order_status !== 'shipped' && order.order_status !== 'delivered'" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
+                            Cuando entregues el paquete al chofer de Paquetexpress, abre <strong>«Actualizar Estado Logístico»</strong> arriba y márcalo como <strong>Enviado</strong> (el número de guía ya quedó precargado) para notificar al cliente.
+                        </p>
+                    </div>
+
+                    <!-- Sin guía activa -->
+                    <div v-else-if="!paquetexpressMeta.has_rad_credentials" class="bg-amber-50 border border-amber-200 rounded-base p-3.5 text-xs text-amber-900">
+                        Configura las credenciales RAD (<code>PAQUETEXPRESS_RAD_USER</code>, <code>PAQUETEXPRESS_RAD_PASSWORD_BASE64</code>, <code>PAQUETEXPRESS_CLIENT_ID</code>) en <code>.env</code> para emitir guías desde el panel.
+                    </div>
+
+                    <div v-else-if="order.order_status === 'cancelled'" class="bg-gray-50 border border-border rounded-base p-3 text-xs text-gray-600">
+                        Este pedido está cancelado; no es posible generar guías de envío.
+                    </div>
+
+                    <div v-else-if="order.payment_status !== 'paid'" class="bg-amber-50 border border-amber-200 rounded-base p-3.5 text-xs text-amber-900">
+                        Confirma primero el pago del pedido antes de generar la guía de Paquetexpress.
+                    </div>
+
+                    <div v-else-if="order.can_mark_ready_to_ship" class="bg-sky-50 border border-sky-200 rounded-base p-3.5 text-xs text-sky-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p>
+                            Ubica y empaca primero la refacción física. Cuando confirmes peso y medidas reales, cambia el estado a <strong>Listo para Embarcar</strong> para habilitar la emisión de la guía.
+                        </p>
+                        <button
+                            type="button"
+                            @click="markReadyToShip"
+                            :disabled="readyToShipForm.processing"
+                            class="w-full sm:w-auto shrink-0 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors cursor-pointer"
+                        >
+                            {{ readyToShipForm.processing ? 'Actualizando...' : 'Marcar como Listo para Embarcar' }}
+                        </button>
+                    </div>
+
+                    <p v-else-if="order.can_generate_paquetexpress_guide && !showGuideForm" class="text-xs text-gray-600">
+                        El pedido está <strong>Listo para Embarcar</strong>. Presiona <strong>Generar Guía Paquetexpress</strong> para confirmar peso y medidas reales y emitir la Carta Porte en PDF hoja carta.
+                    </p>
+
+                    <p v-else-if="!showGuideForm" class="text-xs text-gray-600">
+                        Este pedido se encuentra en estado <strong>{{ order.order_status_label }}</strong> sin una guía activa de Paquetexpress.
+                    </p>
+
+                    <!-- Formulario de Emisión de Guía -->
+                    <form v-if="showGuideForm && order.can_generate_paquetexpress_guide" @submit.prevent="submitGuide" class="space-y-4 pt-2 border-t border-border text-xs">
+                        <div class="space-y-2.5">
+                            <h3 class="font-extrabold uppercase tracking-wider text-gray-700">1. Datos de Destino (Carta Porte)</h3>
+                            <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                                <div class="col-span-2 order-1 sm:col-span-4 sm:order-1">
+                                    <label class="block font-bold text-gray-600 mb-1">Calle *</label>
+                                    <input v-model="guideForm.destination.street" type="text" class="w-full rounded-base border-gray-300 text-xs" required />
+                                </div>
+                                <div class="col-span-1 order-2 sm:col-span-2 sm:order-2">
+                                    <label class="block font-bold text-gray-600 mb-1">No. Exterior *</label>
+                                    <input v-model="guideForm.destination.ext_number" type="text" placeholder="S/N" class="w-full rounded-base border-gray-300 text-xs font-mono" required />
+                                </div>
+                                <div class="col-span-2 order-4 sm:col-span-2 sm:order-3">
+                                    <label class="block font-bold text-gray-600 mb-1">Colonia *</label>
+                                    <input v-model="guideForm.destination.neighborhood" type="text" class="w-full rounded-base border-gray-300 text-xs" required />
+                                </div>
+                                <div class="col-span-1 order-5 sm:col-span-2 sm:order-4">
+                                    <label class="block font-bold text-gray-600 mb-1">Ciudad / Municipio *</label>
+                                    <input v-model="guideForm.destination.city" type="text" class="w-full rounded-base border-gray-300 text-xs" required />
+                                </div>
+                                <div class="col-span-1 order-6 sm:col-span-1 sm:order-5">
+                                    <label class="block font-bold text-gray-600 mb-1">Estado *</label>
+                                    <input v-model="guideForm.destination.state" type="text" class="w-full rounded-base border-gray-300 text-xs" required />
+                                </div>
+                                <div class="col-span-1 order-3 sm:col-span-1 sm:order-6">
+                                    <label class="block font-bold text-gray-600 mb-1">C.P. *</label>
+                                    <input v-model="guideForm.destination.postal_code" type="text" maxlength="5" class="w-full rounded-base border-gray-300 text-xs font-mono" required />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="space-y-2.5 pt-2 border-t border-border">
+                            <div class="flex items-center justify-between">
+                                <h3 class="font-extrabold uppercase tracking-wider text-gray-700">2. Bultos a Enviar</h3>
+                                <button type="button" @click="addGuidePackage" class="text-primary font-bold hover:underline cursor-pointer">
+                                    + Agregar bulto
+                                </button>
+                            </div>
+
+                            <div
+                                v-for="(pkg, idx) in guideForm.packages"
+                                :key="idx"
+                                class="bg-surface border border-border rounded-base p-3 space-y-2.5"
+                            >
+                                <div class="flex items-center justify-between">
+                                    <span class="font-extrabold text-dark">Bulto #{{ idx + 1 }}</span>
+                                    <button
+                                        v-if="guideForm.packages.length > 1"
+                                        type="button"
+                                        @click="removeGuidePackage(idx)"
+                                        class="text-rose-600 font-bold hover:underline cursor-pointer"
+                                    >
+                                        Quitar
+                                    </button>
+                                </div>
+
+                                <!-- Fila A: Embalaje, Clave SAT y Cantidad -->
+                                <div class="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                                    <div class="col-span-3 sm:col-span-3">
+                                        <label class="block font-bold text-gray-600 mb-1">Embalaje</label>
+                                        <select v-model="pkg.srvc_id" class="w-full rounded-base border-gray-300 text-xs">
+                                            <option v-for="(label, code) in paquetexpressMeta.packaging_options" :key="code" :value="code">{{ label }}</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-span-2 sm:col-span-2">
+                                        <label class="block font-bold text-gray-600 mb-1">Clave SAT (8 dígitos)</label>
+                                        <input v-model="pkg.product_id_sat" type="text" maxlength="8" class="w-full rounded-base border-gray-300 text-xs font-mono" required />
+                                    </div>
+                                    <div class="col-span-1 sm:col-span-1">
+                                        <label class="block font-bold text-gray-600 mb-1">Cant.</label>
+                                        <input v-model.number="pkg.quantity" type="number" min="1" max="99" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                </div>
+
+                                <!-- Fila B: Peso y dimensiones -->
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Peso (kg)</label>
+                                        <input v-model.number="pkg.weight_kg" type="number" step="0.1" min="0.1" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Largo (cm)</label>
+                                        <input v-model.number="pkg.length_cm" type="number" min="1" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Ancho (cm)</label>
+                                        <input v-model.number="pkg.width_cm" type="number" min="1" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                    <div>
+                                        <label class="block font-bold text-gray-600 mb-1">Alto (cm)</label>
+                                        <input v-model.number="pkg.height_cm" type="number" min="1" class="w-full rounded-base border-gray-300 text-xs" required />
+                                    </div>
+                                </div>
+
+                                <!-- Fila C: Contenido -->
+                                <div class="w-full">
+                                    <label class="block font-bold text-gray-600 mb-1">Contenido</label>
+                                    <input v-model="pkg.content" type="text" maxlength="100" class="w-full rounded-base border-gray-300 text-xs" required />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 border-t border-border space-y-2.5">
+                            <div class="flex flex-wrap items-center gap-4">
+                                <label class="inline-flex items-center gap-2 font-bold text-dark cursor-pointer">
+                                    <input v-model="guideForm.insurance_enabled" type="checkbox" class="rounded border-gray-300 text-primary focus:ring-primary" />
+                                    <span>Incluir seguro (<code>INV</code>)</span>
+                                </label>
+                                <div v-if="guideForm.insurance_enabled" class="flex items-center gap-2">
+                                    <span class="text-gray-600 font-bold">Valor declarado ($):</span>
+                                    <input v-model.number="guideForm.declared_value" type="number" step="0.01" min="0" class="w-32 rounded-base border-gray-300 text-xs font-mono" />
+                                </div>
+                            </div>
+
+                            <label class="flex items-start gap-2 font-semibold text-gray-700 cursor-pointer">
+                                <input v-model="guideForm.mark_as_shipped" type="checkbox" class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary" />
+                                <span>
+                                    Marcar pedido como <strong>Enviado</strong> ahora mismo
+                                    <span class="block text-[11px] text-gray-500 font-normal">
+                                        Déjalo sin marcar mientras imprimes la guía y esperas al chofer de Paquetexpress.
+                                    </span>
+                                </span>
+                            </label>
+
+                            <label v-if="guideForm.mark_as_shipped" class="inline-flex items-center gap-2 pl-6 font-semibold text-gray-700 cursor-pointer">
+                                <input v-model="guideForm.notify_customer" type="checkbox" class="rounded border-gray-300 text-primary focus:ring-primary" />
+                                <span>Notificar número de guía por correo a {{ order.customer_email }}</span>
+                            </label>
+                        </div>
+
+                        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+                            <button type="button" @click="showGuideForm = false" class="w-full sm:w-auto bg-surface hover:bg-gray-200 border border-border text-gray-700 font-bold px-3.5 py-2 rounded-base cursor-pointer">
+                                Cancelar
+                            </button>
+                            <button
+                                type="submit"
+                                :disabled="guideForm.processing"
+                                class="w-full sm:w-auto bg-primary hover:bg-primary-dark text-white font-extrabold px-5 py-2 rounded-base disabled:opacity-50 cursor-pointer"
+                            >
+                                {{ guideForm.processing ? 'Emitiendo guía...' : 'Confirmar y Emitir Guía' }}
+                            </button>
+                        </div>
+                    </form>
+
+                    <!-- Historial de Guías Canceladas -->
+                    <details
+                        v-if="order.paquetexpress_shipment_history && order.paquetexpress_shipment_history.length > 0"
+                        class="pt-2 border-t border-border text-xs"
+                    >
+                        <summary class="font-bold text-gray-600 cursor-pointer hover:text-dark">
+                            Guías canceladas anteriormente ({{ order.paquetexpress_shipment_history.length }})
+                        </summary>
+                        <ul class="mt-2 space-y-1.5">
+                            <li
+                                v-for="(item, idx) in order.paquetexpress_shipment_history"
+                                :key="idx"
+                                class="bg-surface border border-border rounded px-3 py-2 flex flex-wrap justify-between gap-2 text-[11px]"
+                            >
+                                <span class="font-mono font-bold text-gray-700 line-through">{{ item.tracking_number }}</span>
+                                <span class="text-gray-500">Cancelada: {{ item.cancelled_at_formatted || '—' }}</span>
+                            </li>
+                        </ul>
+                    </details>
+                </div>
+
                 <!-- Lista de Refacciones Vendidas -->
                 <div class="bg-white rounded-card border border-border p-6 shadow-sm space-y-4">
                     <h2 class="text-base font-extrabold text-dark border-b border-border pb-3">
@@ -528,7 +1036,7 @@ const getOrderStatusBadgeClass = (status) => {
                             :key="item.id"
                             class="py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                         >
-                            <div class="flex items-center gap-3 min-w-0">
+                            <div class="flex items-center gap-3 min-w-0 w-full">
                                 <img
                                     v-if="item.photo_url"
                                     :src="item.photo_url"
@@ -543,7 +1051,7 @@ const getOrderStatusBadgeClass = (status) => {
                                 </div>
 
                                 <div class="min-w-0">
-                                    <h3 class="font-extrabold text-dark text-sm leading-snug truncate">
+                                    <h3 class="font-extrabold text-dark text-sm leading-snug break-words">
                                         {{ item.product_title }}
                                     </h3>
                                     <div class="text-xs text-gray-500 mt-1 space-x-2">
@@ -634,7 +1142,7 @@ const getOrderStatusBadgeClass = (status) => {
                         </div>
                         <div>
                             <dt class="font-bold text-gray-500 uppercase">ID de Orden / Sesión Checkout</dt>
-                            <dd class="font-mono text-xs text-gray-600 mt-0.5 truncate" :title="order.mercadopago_merchant_order_id || order.mercadopago_preference_id">
+                            <dd class="font-mono text-xs text-gray-600 mt-0.5 break-all" :title="order.mercadopago_merchant_order_id || order.mercadopago_preference_id">
                                 {{ order.mercadopago_merchant_order_id || order.mercadopago_preference_id || 'N/A' }}
                             </dd>
                         </div>
@@ -675,7 +1183,7 @@ const getOrderStatusBadgeClass = (status) => {
             </div>
 
             <!-- Columna Derecha: Cliente y Entrega (4 Cols) -->
-            <div class="lg:col-span-4 space-y-6">
+            <div class="lg:col-span-4 min-w-0 space-y-6">
                 <!-- Tarjeta del Comprador -->
                 <div class="bg-white rounded-card border border-border p-5 shadow-sm space-y-3">
                     <h3 class="text-xs font-extrabold uppercase tracking-wider text-dark border-b border-border pb-2">

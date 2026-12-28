@@ -36,6 +36,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Contracts\ShippingLabelProvider::class,
+            \App\Services\Shipping\PaquetexpressShipmentService::class
+        );
+
+        $this->app->bind(
             \App\Contracts\WhatsAppChannel::class,
             \App\Services\WhatsApp\WhatsAppChannelManager::class
         );
