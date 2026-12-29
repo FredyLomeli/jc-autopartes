@@ -6,6 +6,19 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-29 17:05` — Auditoría de Rendimiento (Solo Lectura) y Plan de Adopción de Redis desde Pruebas
+- **Alcance:** perfilado en vivo de solo lectura sobre la BD real (`10,202` productos, `34,656` fotos, `10,203` `marketplace_raw_items` = `90.64 MB`, `206` órdenes ML, `202` clientes, `18` órdenes web, `2` conversaciones CRM), inspección de índices, drivers (`cache`/`session`/`queue` = `database`), `Dockerfile` (`pm.max_children = 5`, sin `phpredis`), `composer.json` (sin `predis/predis`) y `nginx.conf` (`gzip_types` comentado).
+- **Documentación generada:** [auditoria_rendimiento.md](auditoria_rendimiento.md) con hallazgos **`REND-01`–`REND-08`** y plan en 3 bloques (sin cambios de código aún).
+- **Principales hallazgos medidos:**
+  - `REND-01`: `PriceService` y `CompanySettingService` lanzan `SELECT * FROM cache` repetidos por tarjeta (**24 de 27 queries** en `/refacciones`, **10 de 14** en ficha).
+  - `REND-02`: `LIKE '%...%'` ignora `products_search_fulltext` (`55.7 ms` vs `26.5 ms` en `FULLTEXT` para `"faro nissan"` / `85` resultados).
+  - `REND-03`: `ChannelAnalyticsService` ejecuta `SELECT *` cargando `raw_payload` JSON completo de `mercadolibre_orders`.
+  - `REND-04`/`REND-05`: doble *full scan* en auditoría de medidas (`110.2 ms`), 5 queries stats + `items.product` innecesario en `/admin/pedidos`, 7 queries stats + recarga duplicada en `/admin/crm`, índices compuestos faltantes en `orders`, `mercadolibre_orders` y `product_photos`.
+- **Decisión/recomendación sobre Redis (`REND-07`):** **implementar y probar Redis desde el entorno de pruebas (staging)** antes de producción (`phpredis` en `Dockerfile`, `redis:7-alpine` con `appendonly yes` y `--maxmemory-policy noeviction`, DB `0` colas/sesiones separada de DB `1` caché/`throttle`, y `phpunit.xml` en `array`/`sync`). Redis **complementa** a `REND-01`, no lo sustituye.
+- **Estado:** Solo documentación (pendiente aprobación de ejecución por bloques y `git commit`).
+
+---
+
 ### `2026-12-29 10:54` — Implementación y Aprobación QA de Bloque Seguridad 2 (`SEG-10`–`SEG-23` + Hardening `nginx.conf`)
 - **Alcance implementado:**
   - `SEG-10`: `RateLimiter` por folio (`tracking-order:{order_number}`, máx. `5` fallos / `15 min`, se limpia al acertar) en `OrderTrackingController::lookup()`.
