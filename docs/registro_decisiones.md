@@ -6,6 +6,49 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-28 19:20` — Cierre de Bloque D (Slice D4 Tracking v3) + Fixes de Recolección Mismo Día y Pausa ML Stock 0: QA Aprobado y Publicación
+- **Evidencia real auditada en BD (`JC-2026-00018`, pieza `MA216-988` / `MLM6484572040`, `0` errores en `failed_jobs`):**
+  - Pago Sandbox acreditado → `SyncProductStockToMercadoLibreJob` pausó automáticamente `MLM6484572040` (`0 u.`, `paused` a las `16:55:57` MX) → webhook eco `paused` procesado sin pisar stock (`16:56:01` MX) → guía `11168706435` / `TPT01WE0000011` (`17:01` MX) → recolección **mismo día** `OR113739920` (`2026-12-28`, `17:03–18:00` MX, confirmando ajuste `now + 2 min`) → Tracking v3 `SWB` (`17:01` MX) → reembolso total con reingreso de stock (`17:02:39` MX) → reactivación automática en Mercado Libre a `active` / `1 u.` (`17:02:44` MX) → cancelación de guía en historial (`17:02:49` MX).
+  - Confirmado que Tracking v3 funciona directo con el JWT de login RAD (`PAQUETEXPRESS_TRACKING_TOKEN` queda opcional).
+- **Cierre:** commit y push en `feat/meli-sync-real`; **Bloque D (Slices D1, D3 y D4)** 100% aprobado en staging. *(Pendiente operativo: cancelar/reembolsar `JC-2026-00015` para reactivar `CHCRU11-2124` / `MLM3998736579`).*
+
+---
+
+### `2026-12-28 15:46` — Fix de Pausa en Mercado Libre con Stock `0`, Eco de Webhook `paused` y Limpieza de Pedidos de Prueba
+- **Hallazgo real en prueba del cliente (`JC-2026-00015`, pieza `CHCRU11-2124` / `MLM3998736579`):**
+  - El pago Sandbox SÍ pasó (`PAY01MAYSNVG306NRWFSQ59N6PRKQ`) y el stock web bajó de `1 → 0`, pero `SyncProductStockToMercadoLibreJob` falló 3 veces (`failed_jobs` #10) porque `MercadoLibreClient::updateAvailableStock()` envió `{"available_quantity": 0, "status": "paused"}` y ML México respondió `HTTP 400: Validation error — Stock of item should be more than 0.`.
+- **Correcciones aplicadas:**
+  - `MercadoLibreClient::updateAvailableStock()`: fallback automático a `{"status": "paused"}` cuando ML rechaza `available_quantity: 0` al pausar.
+  - `SyncProductStockToMercadoLibreJob`: considera sincronizado `targetStock <= 0 && remoteStatus === 'paused'` (ML conserva `1` internamente al pausar) y reactiva localmente `draft → published` al pasar a `active` tras restitución/cancelación.
+  - `MercadoLibreCatalogSyncService::persistMappedPayload()`: conserva `stock = 0` local si un webhook `paused` de ML llega con `available_quantity > 0`.
+- **Limpieza operativa de QA:** cancelados en BD todos los pedidos de prueba anteriores (`1..14`, sin enviar correos ni alterar stock real de `3`/`6`, limpiando metadatos temporales de `11`/`12`); único pedido activo **`JC-2026-00015`** con `MLM3998736579` pausado en vivo en Mercado Libre para probar reactivación al cancelar.
+- **Estado:** Pendiente de confirmación final para commit/push junto con **Slice D4** y fix `planCollDate`.
+
+---
+
+### `2026-12-28 15:26` — Fix de Recolección RAD Mismo Día (`planCollDate`) y Fechas en Hora México
+- **Hallazgo reportado en prueba real del cliente en homelab (`JC-2026-00015` / `TPT01WE0000010` / `OR113739915`):**
+  - Al intentar programar recolección el mismo día (`28/12/2026`, `12:00–17:00 hrs`), Paquetexpress rechazó con `La Fecha de la orden (planCollDate) no puede ser menor a la actual.` porque se enviaba `startOfDay()` (`00:00:00` en `America/Mexico_City`).
+  - *Extra positivo:* el cliente validó en vivo emisión, pago, PDF y Tracking v3 (`SWB`, `Zapotlanejo/TPT01 → Guadalajara`).
+- **Correcciones aplicadas:**
+  - `PaquetexpressShipmentService::schedulePickup()`: ahora envía `planCollDate` con fecha + hora real (`pickupDate + hourFrom` en `America/Mexico_City`), ajusta a `now + 2 min` si la ventana del día ya inició y rechaza localmente ventanas vencidas (`PAST_PICKUP_WINDOW`).
+  - `AdminOrderService`: `paid_at_formatted`, `created_at_formatted`, `cancelled_at_formatted` y `refund.created_at_formatted` formateados en `America/Mexico_City` (corrige el desfase UTC `+6h` visible en el panel).
+  - `Orders/Show.vue`: agregado `:min="defaultPickupDate()"` al selector de fecha de recolección.
+- **Estado:** Aplicado en homelab y pendiente de confirmación QA final junto con **Slice D4** (sin `git commit` aún).
+
+---
+
+### `2026-12-28 00:15` — Slice D4 Implementado: Trazabilidad / Tracking v3, Sync Cada 2 h, Toggle Auto-Entregado y Rastreo Público `/rastreo`
+- **Alcance implementado (sin migraciones nuevas):**
+  - **Configuración y autenticación:** `PAQUETEXPRESS_TRACKING_TOKEN` (JWT estático separado en `.env`) y `PAQUETEXPRESS_TRACKING_CACHE_TTL` (`300 s`) en `config/services.php`, con fallback automático al JWT de login RAD si no se define token dedicado. Ningún URL ni token se escribe en logs.
+  - **Catálogo oficial de los 30 estatus (`app/Services/Shipping/PaquetexpressTrackingCatalog.php`):** ciclo normal `SWB → HCP → HCM → HCA → TRN → WHU → OTN → HTC → HDC/BDL`, alerta tarifaria interna `CRT`, excepciones (`HNR`, `HDR`, `EXL`, `BSR`, `NRC`, `RGR`, `RGS`) y cancelaciones/reversiones (`CWB`, `CBK`, `HCC`, `CBD`, `HCE`, `CDG`, `CGS`, `CLS`, `DEC`, `EOP`, `ERS`, `SIN`).
+  - **Cliente, persistencia y job:** `ShippingLabelProvider::fetchTrackingHistory()`, `PaquetexpressShipmentService::fetchTrackingHistory()`, `AdminOrderService::resolveTrackablePaquetexpressNumber()` + `refreshPaquetexpressTracking()`, `POST /admin/pedidos/{order}/paquetexpress/rastreo`, `SyncPaquetexpressTrackingJob` programado cada 2 horas en `routes/console.php` y toggle `paquetexpress_auto_mark_delivered` (**apagado por defecto** en `/admin/ajustes`).
+  - **Panel `/admin/pedidos/{id}` (`Orders/Show.vue`):** línea de tiempo, fecha estimada (`promesa`), alerta ámbar `CRT`, alerta roja de incidencias y botón **«Confirmar como Entregado»** al detectar `HDC`/`BDL`.
+  - **Rastreo público (`/rastreo`):** `OrderTrackingController` + `resources/views/public/tracking/index.blade.php` con verificación por correo o últimos 4 dígitos del teléfono (y throttle `20/min`), botón firmado **«Rastrear mi Envío en Línea»** en `customer_status_updated.blade.php` y enlaces en menú móvil y pie de página (`layouts/public.blade.php`). Filtra `CRT`/códigos internos y no expone calle, teléfono ni correo.
+- **Estado:** En pausa para QA manual (sin `git commit` aún).
+
+---
+
 ### `2026-12-27 23:58` — Cierre de Slice D3 (Paquetexpress Guías / Carta Porte, PDF Carta, Recolección RAD y Cancelación): QA Aprobado y Publicación
 - **Ajustes finales de móvil en `resources/js/Pages/Admin/Orders/Show.vue`:**
   - Corregido el desborde horizontal en móvil agregando `min-w-0` a las columnas principales (`lg:col-span-8` / `lg:col-span-4`), `w-full` + `break-words` en el título de la refacción (retirando `truncate`), `break-all` en el ID de Mercado Pago y `sm:text-right` en fecha/hora de la orden de recolección RAD.

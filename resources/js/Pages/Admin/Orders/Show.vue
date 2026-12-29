@@ -18,6 +18,8 @@ const props = defineProps({
         default: () => ({
             env: 'qa',
             has_rad_credentials: false,
+            has_tracking_credentials: false,
+            auto_mark_delivered: false,
             default_sat_key: '01010101',
             default_packaging: 'PACKETS',
             insurance_enabled: false,
@@ -178,6 +180,65 @@ const pickupForm = useForm({
     hour_from: '11:00',
     hour_to: '14:00',
 });
+
+const trackingForm = useForm({});
+const refreshTracking = () => {
+    trackingForm.post(route('admin.orders.paquetexpress.tracking', props.order.id), {
+        preserveScroll: true,
+    });
+};
+
+const deliverForm = useForm({
+    order_status: 'delivered',
+    notify_customer: true,
+});
+
+const markDeliveredFromTracking = async () => {
+    const ok = await confirmDialog({
+        title: `Confirmar entrega de ${props.order.order_number}`,
+        message: 'Paquetexpress ya reportó este paquete como entregado. ¿Confirmas cambiar el estado del pedido a «Entregado al Cliente» y notificar por correo?',
+        confirmText: 'Sí, marcar como Entregado',
+        variant: 'success',
+    });
+
+    if (!ok) {
+        return;
+    }
+
+    deliverForm.patch(route('admin.orders.update-status', props.order.id), {
+        preserveScroll: true,
+    });
+};
+
+const getTrackingBadgeClass = (category) => {
+    switch (category) {
+        case 'delivered':
+            return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+        case 'exception':
+            return 'bg-rose-100 text-rose-800 border-rose-200';
+        case 'rate_alert':
+            return 'bg-amber-100 text-amber-800 border-amber-200';
+        case 'cancelled':
+            return 'bg-gray-200 text-gray-800 border-gray-300';
+        default:
+            return 'bg-sky-100 text-sky-800 border-sky-200';
+    }
+};
+
+const getTrackingDotClass = (category) => {
+    switch (category) {
+        case 'delivered':
+            return 'bg-emerald-500 border-emerald-200';
+        case 'exception':
+            return 'bg-rose-500 border-rose-200';
+        case 'rate_alert':
+            return 'bg-amber-500 border-amber-200';
+        case 'cancelled':
+            return 'bg-gray-500 border-gray-200';
+        default:
+            return 'bg-sky-500 border-sky-200';
+    }
+};
 
 const submitPickupOrder = async () => {
     const ok = await confirmDialog({
@@ -796,7 +857,7 @@ const getOrderStatusBadgeClass = (status) => {
                                 <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                                     <div>
                                         <label class="block font-bold text-gray-600 mb-1">Fecha</label>
-                                        <input v-model="pickupForm.pickup_date" type="date" class="w-full rounded-base border-gray-300 text-xs" required />
+                                        <input v-model="pickupForm.pickup_date" type="date" :min="defaultPickupDate()" class="w-full rounded-base border-gray-300 text-xs" required />
                                     </div>
                                     <div>
                                         <label class="block font-bold text-gray-600 mb-1">Desde</label>
@@ -1002,6 +1063,121 @@ const getOrderStatusBadgeClass = (status) => {
                             </button>
                         </div>
                     </form>
+
+                    <!-- Trazabilidad / Rastreo en Vivo (Tracking v3) -->
+                    <div
+                        v-if="order.can_refresh_paquetexpress_tracking || order.paquetexpress_tracking"
+                        class="pt-4 border-t border-border space-y-3 text-xs"
+                    >
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div class="space-y-0.5 min-w-0">
+                                <h3 class="font-extrabold uppercase tracking-wider text-gray-700 flex flex-wrap items-center gap-2">
+                                    <span>Trazabilidad / Rastreo en Vivo</span>
+                                    <span
+                                        v-if="order.paquetexpress_tracking?.summary?.latest_label"
+                                        class="px-2 py-0.5 rounded-full text-[10px] font-bold border normal-case tracking-normal"
+                                        :class="getTrackingBadgeClass(order.paquetexpress_tracking.summary.latest_category)"
+                                    >
+                                        {{ order.paquetexpress_tracking.summary.latest_label }}
+                                    </span>
+                                </h3>
+                                <p class="text-[11px] text-gray-500">
+                                    <span v-if="order.paquetexpress_tracking?.checked_at_formatted">
+                                        Última consulta: <strong>{{ order.paquetexpress_tracking.checked_at_formatted }}</strong>
+                                    </span>
+                                    <span v-else>Aún sin consultas registradas en Paquetexpress.</span>
+                                    <span v-if="order.paquetexpress_tracking?.summary?.promise_date">
+                                        · Entrega estimada: <strong class="text-dark">{{ order.paquetexpress_tracking.summary.promise_date }}</strong>
+                                    </span>
+                                </p>
+                            </div>
+
+                            <button
+                                v-if="order.can_refresh_paquetexpress_tracking"
+                                type="button"
+                                @click="refreshTracking"
+                                :disabled="trackingForm.processing || !paquetexpressMeta.has_tracking_credentials"
+                                class="w-full sm:w-auto shrink-0 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-bold px-3.5 py-2 rounded-base text-xs transition-colors cursor-pointer"
+                            >
+                                {{ trackingForm.processing ? 'Consultando...' : 'Actualizar Rastreo' }}
+                            </button>
+                        </div>
+
+                        <div
+                            v-if="order.paquetexpress_tracking?.summary?.has_rate_adjustment"
+                            class="bg-amber-50 border border-amber-200 text-amber-900 rounded-base p-3 text-xs font-medium"
+                        >
+                            ⚠️ <strong>Alerta de ajuste tarifario (CRT):</strong> Paquetexpress reportó una diferencia entre el peso/medidas declarados y los verificados en sucursal. Revisa la factura del flete para evitar variaciones de margen.
+                        </div>
+
+                        <div
+                            v-if="order.paquetexpress_tracking?.summary?.has_exception"
+                            class="bg-rose-50 border border-rose-200 text-rose-900 rounded-base p-3 text-xs space-y-0.5"
+                        >
+                            <strong class="block">
+                                Incidencia reportada: {{ order.paquetexpress_tracking.summary.latest_label }}
+                                <span v-if="order.paquetexpress_tracking.summary.latest_code" class="font-mono text-[11px]">({{ order.paquetexpress_tracking.summary.latest_code }})</span>
+                            </strong>
+                            <p v-if="order.paquetexpress_tracking.summary.latest_description">
+                                {{ order.paquetexpress_tracking.summary.latest_description }}
+                            </p>
+                        </div>
+
+                        <div
+                            v-if="order.can_mark_delivered_from_tracking"
+                            class="bg-emerald-50 border border-emerald-200 rounded-base p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-emerald-950"
+                        >
+                            <p>
+                                <strong>Entrega confirmada por Paquetexpress.</strong> Puedes cerrar el pedido marcándolo como <strong>Entregado al Cliente</strong> y notificarlo por correo.
+                            </p>
+                            <button
+                                type="button"
+                                @click="markDeliveredFromTracking"
+                                :disabled="deliverForm.processing"
+                                class="w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors cursor-pointer"
+                            >
+                                {{ deliverForm.processing ? 'Actualizando...' : 'Confirmar como Entregado' }}
+                            </button>
+                        </div>
+
+                        <p v-if="!paquetexpressMeta.has_tracking_credentials" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
+                            Configura <code>PAQUETEXPRESS_TRACKING_TOKEN</code> (o credenciales RAD) en <code>.env</code> para habilitar la consulta en vivo.
+                        </p>
+
+                        <ol
+                            v-if="order.paquetexpress_tracking?.events && order.paquetexpress_tracking.events.length > 0"
+                            class="relative border-l-2 border-gray-200 ml-2.5 space-y-3 pt-1"
+                        >
+                            <li
+                                v-for="(ev, idx) in order.paquetexpress_tracking.events"
+                                :key="idx"
+                                class="pl-4 relative"
+                            >
+                                <span
+                                    class="w-2.5 h-2.5 rounded-full border-2 absolute -left-[6px] top-1"
+                                    :class="getTrackingDotClass(ev.category)"
+                                ></span>
+                                <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                                    <strong class="text-dark font-extrabold">
+                                        {{ ev.label }}
+                                        <span v-if="ev.code" class="ml-1 font-mono text-[10px] font-bold text-gray-500">({{ ev.code }})</span>
+                                    </strong>
+                                    <span class="font-mono text-[11px] text-gray-500">
+                                        {{ [ev.date, ev.time].filter(Boolean).join(' ') }}
+                                    </span>
+                                </div>
+                                <div v-if="ev.city || ev.branch" class="text-[11px] font-semibold text-gray-600">
+                                    {{ [ev.city, ev.branch && ev.city !== ev.branch ? ev.branch : ''].filter(Boolean).join(' · ') }}
+                                </div>
+                                <p v-if="ev.description" class="text-[11px] text-gray-500 break-words">
+                                    {{ ev.description }}
+                                </p>
+                            </li>
+                        </ol>
+                        <p v-else-if="order.paquetexpress_tracking" class="text-[11px] text-gray-500 bg-surface border border-border rounded p-2.5">
+                            Paquetexpress aún no registra movimientos para esta guía.
+                        </p>
+                    </div>
 
                     <!-- Historial de Guías Canceladas -->
                     <details

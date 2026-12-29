@@ -97,6 +97,13 @@
                                     <strong>Destino:</strong> {{ $order->shipping_address }}, Col. {{ $order->shipping_neighborhood }}, {{ $order->shipping_city }}, {{ $order->shipping_state }} (C.P. {{ $order->shipping_postal_code }})
                                 </div>
                             @endif
+                            @if(! empty($order->order_number))
+                                <div style="margin-top: 14px; text-align: center;">
+                                    <a href="{{ \Illuminate\Support\Facades\URL::signedRoute('public.tracking.index', ['order' => $order->order_number]) }}" style="display: inline-block; background-color: #3730a3; color: #ffffff; text-decoration: none; font-size: 13px; font-weight: 700; padding: 10px 20px; border-radius: 6px;">
+                                        Rastrear mi Envío en Línea
+                                    </a>
+                                </div>
+                            @endif
                         </div>
                     @elseif($status === \App\Models\Order::STATUS_DELIVERED)
                         <div class="pickup-box">

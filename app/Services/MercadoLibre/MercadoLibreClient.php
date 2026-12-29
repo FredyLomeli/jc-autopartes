@@ -214,7 +214,22 @@ class MercadoLibreClient implements MarketplaceClient
             $payload['status'] = $status;
         }
 
-        $this->updateListing($externalId, $payload);
+        try {
+            $this->updateListing($externalId, $payload);
+        } catch (MercadoLibreNotFoundException|MercadoLibreRateLimitException $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            $msg = strtolower($e->getMessage());
+            $isZeroStockPauseError = $availableQuantity <= 0
+                && $status === 'paused'
+                && (str_contains($msg, 'more than 0') || str_contains($msg, 'available_quantity'));
+
+            if (! $isZeroStockPauseError) {
+                throw $e;
+            }
+
+            $this->updateListing($externalId, ['status' => 'paused']);
+        }
 
         return true;
     }

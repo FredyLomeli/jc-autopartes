@@ -89,8 +89,11 @@ const props = defineProps({
             default_packaging: 'PACKETS',
             packaging_options: { PACKETS: 'Caja (PACKETS)' },
             insurance_enabled: false,
+            auto_mark_delivered: false,
             has_quoter_credentials: false,
             has_rad_credentials: false,
+            has_dedicated_tracking_token: false,
+            has_tracking_credentials: false,
         }),
     },
 });
@@ -1435,6 +1438,25 @@ const runPaquetexpressRadTest = async () => {
                     </div>
                 </label>
 
+                <!-- Toggle Auto-Entregado (Tracking v3) -->
+                <label class="flex items-start gap-3 p-4 rounded-base border border-gray-200 bg-surface/70 hover:border-primary/60 transition cursor-pointer">
+                    <input
+                        v-model="form.settings.paquetexpress_auto_mark_delivered"
+                        type="checkbox"
+                        true-value="1"
+                        false-value="0"
+                        class="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary"
+                    />
+                    <div class="text-xs space-y-0.5">
+                        <span class="font-extrabold text-dark block">
+                            Marcar pedido como Entregado automáticamente al confirmar entrega en Paquetexpress (<code>HDC</code>/<code>BDL</code>)
+                        </span>
+                        <span class="text-gray-600 block">
+                            Desactivado por defecto. La tarea programada consulta cada 2 horas los pedidos en tránsito; si esta opción está apagada, solo mostrará un aviso en el panel para que confirmes la entrega manualmente.
+                        </span>
+                    </div>
+                </label>
+
                 <!-- Datos de Origen y Carta Porte (RAD) -->
                 <div class="pt-4 border-t border-gray-200 space-y-4">
                     <div>
@@ -1555,6 +1577,12 @@ const runPaquetexpressRadTest = async () => {
                                     {{ paquetexpressStatus.has_rad_credentials ? 'Configurado' : 'Pendiente' }}
                                 </strong>
                             </span>
+                            <span>
+                                Trazabilidad v3 (Tracking):
+                                <strong :class="paquetexpressStatus.has_tracking_credentials ? 'text-emerald-700' : 'text-amber-700'">
+                                    {{ paquetexpressStatus.has_dedicated_tracking_token ? 'Configurado (Token)' : (paquetexpressStatus.has_tracking_credentials ? 'Activo (JWT RAD)' : 'Pendiente') }}
+                                </strong>
+                            </span>
                         </div>
                         <button
                             type="button"
@@ -1572,7 +1600,7 @@ const runPaquetexpressRadTest = async () => {
                         {{ pqxRadError }}
                     </div>
                     <p class="text-[11px] text-gray-500 pt-1">
-                        Variables esperadas en <code>.env</code>: <code>PAQUETEXPRESS_QUOTER_USER</code>, <code>PAQUETEXPRESS_QUOTER_PASSWORD</code>, <code>PAQUETEXPRESS_QUOTER_TYPE</code>, <code>PAQUETEXPRESS_QUOTER_TOKEN</code>, <code>PAQUETEXPRESS_RAD_USER</code>, <code>PAQUETEXPRESS_RAD_PASSWORD_BASE64</code>, <code>PAQUETEXPRESS_CLIENT_ID</code>.
+                        Variables esperadas en <code>.env</code>: <code>PAQUETEXPRESS_QUOTER_USER</code>, <code>PAQUETEXPRESS_QUOTER_PASSWORD</code>, <code>PAQUETEXPRESS_QUOTER_TYPE</code>, <code>PAQUETEXPRESS_QUOTER_TOKEN</code>, <code>PAQUETEXPRESS_RAD_USER</code>, <code>PAQUETEXPRESS_RAD_PASSWORD_BASE64</code>, <code>PAQUETEXPRESS_CLIENT_ID</code>, <code>PAQUETEXPRESS_TRACKING_TOKEN</code> (opcional).
                     </p>
                 </div>
 

@@ -215,6 +215,7 @@
             <a href="{{ url('/refacciones?ofertas=1') }}" class="block py-2 px-3 rounded-base text-xs font-black text-yellow-300 hover:bg-white/10">🔥 OFERTAS ESPECIALES</a>
             <a href="{{ url('/preguntas-frecuentes') }}" class="block py-2 px-3 rounded-base text-xs font-bold hover:bg-white/10">PREGUNTAS FRECUENTES</a>
             <a href="{{ url('/contacto') }}" class="block py-2 px-3 rounded-base text-xs font-bold hover:bg-white/10">ATENCIÓN A CLIENTES</a>
+            <a href="{{ route('public.tracking.index') }}" class="block py-2 px-3 rounded-base text-xs font-bold hover:bg-white/10">RASTREAR PEDIDO</a>
             <a href="{{ url('/garantia') }}" class="block py-2 px-3 rounded-base text-xs font-bold hover:bg-white/10">GARANTÍA ESCRITA</a>
         </nav>
     </header>
@@ -410,7 +411,9 @@
                 <span class="font-extrabold text-white">JC AUTOPARTES</span>
                 <span>&copy; {{ date('Y') }}. Todos los derechos reservados.</span>
             </div>
-            <div class="flex items-center gap-4 text-gray-400">
+            <div class="flex flex-wrap items-center justify-center gap-4 text-gray-400">
+                <a href="{{ route('public.tracking.index') }}" class="hover:text-white transition">Rastrear Pedido</a>
+                <span>•</span>
                 <a href="{{ url('/garantia') }}" class="hover:text-white transition">Garantía Escrita</a>
                 <span>•</span>
                 <a href="{{ url('/terminos-y-condiciones') }}" class="hover:text-white transition">Términos y Condiciones</a>

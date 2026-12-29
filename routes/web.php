@@ -21,6 +21,7 @@ use App\Http\Controllers\Public\CartController;
 use App\Http\Controllers\Public\CatalogController;
 use App\Http\Controllers\Public\CheckoutController;
 use App\Http\Controllers\Public\HomeController;
+use App\Http\Controllers\Public\OrderTrackingController;
 use App\Http\Controllers\Public\PageController;
 use App\Http\Controllers\Public\SitemapController;
 use Illuminate\Support\Facades\Route;
@@ -46,6 +47,10 @@ Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.s
 Route::get('/checkout/exito', [CheckoutController::class, 'success'])->name('checkout.success');
 Route::get('/checkout/fallo', [CheckoutController::class, 'failure'])->name('checkout.failure');
 Route::get('/checkout/pendiente', [CheckoutController::class, 'pending'])->name('checkout.pending');
+
+// Rastreo público de pedidos
+Route::get('/rastreo', [OrderTrackingController::class, 'index'])->name('public.tracking.index');
+Route::post('/rastreo', [OrderTrackingController::class, 'lookup'])->middleware('throttle:20,1')->name('public.tracking.lookup');
 
 // Páginas informativas y legales
 Route::get('/contacto', [PageController::class, 'contact'])->name('pages.contact');
@@ -148,6 +153,7 @@ Route::prefix('admin')
             Route::get('/pedidos/{order}/paquetexpress/pdf', [OrderController::class, 'downloadPaquetexpressPdf'])->name('orders.paquetexpress.pdf');
             Route::post('/pedidos/{order}/paquetexpress/cancelar', [OrderController::class, 'cancelPaquetexpressGuide'])->name('orders.paquetexpress.cancel');
             Route::post('/pedidos/{order}/paquetexpress/recoleccion', [OrderController::class, 'schedulePaquetexpressPickup'])->name('orders.paquetexpress.pickup');
+            Route::post('/pedidos/{order}/paquetexpress/rastreo', [OrderController::class, 'refreshPaquetexpressTracking'])->name('orders.paquetexpress.tracking');
         });
 
         // Reportes (/admin/reportes)

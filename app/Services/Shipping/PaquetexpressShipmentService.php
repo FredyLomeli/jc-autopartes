@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Services\CompanySettingService;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -26,6 +27,8 @@ class PaquetexpressShipmentService implements ShippingLabelProvider
     private const ORDER_PICKUP_ENDPOINT = '/RadRestFul/api/rad/v1/order';
 
     private const PDF_REPORT_ENDPOINT = '/wsReportPaquetexpress/GenCartaPorte';
+
+    private const TRACKING_HISTORY_ENDPOINT = '/ptxws/rest/api/v3/guia/historico';
 
     /** @var array<string, string> */
     public const PACKAGING_OPTIONS = [
@@ -530,19 +533,37 @@ class PaquetexpressShipmentService implements ShippingLabelProvider
             ];
         }
 
+        $pickupDate = trim((string) ($options['pickup_date'] ?? now('America/Mexico_City')->format('Y-m-d')));
+        $hourFrom = trim((string) ($options['hour_from'] ?? '11:00'));
+        $hourTo = trim((string) ($options['hour_to'] ?? '14:00'));
+
+        $nowMx = now('America/Mexico_City');
+        $pickupStart = Carbon::createFromFormat('Y-m-d H:i', "{$pickupDate} {$hourFrom}", 'America/Mexico_City');
+        $pickupEnd = Carbon::createFromFormat('Y-m-d H:i', "{$pickupDate} {$hourTo}", 'America/Mexico_City');
+
+        if ($pickupEnd->lessThanOrEqualTo($nowMx->copy()->addMinutes(5))) {
+            return [
+                'ok' => false,
+                'error_code' => 'PAST_PICKUP_WINDOW',
+                'message' => 'El horario de recolección seleccionado ya pasó o está por vencer. Elige una hora posterior o la fecha de mañana.',
+            ];
+        }
+
+        if ($pickupStart->lessThanOrEqualTo($nowMx)) {
+            $effectivePlanDate = $nowMx->copy()->addMinutes(2);
+            $effectiveHourFrom = $effectivePlanDate->format('H:i');
+        } else {
+            $effectivePlanDate = $pickupStart;
+            $effectiveHourFrom = $hourFrom;
+        }
+
         $auth = $this->authenticate($config, $baseUrl, $env);
         if (! $auth['ok']) {
             return $auth;
         }
 
-        $pickupDate = trim((string) ($options['pickup_date'] ?? now('America/Mexico_City')->format('Y-m-d')));
-        $hourFrom = trim((string) ($options['hour_from'] ?? '11:00'));
-        $hourTo = trim((string) ($options['hour_to'] ?? '14:00'));
-
-        $planCollDateMs = Carbon::createFromFormat('Y-m-d', $pickupDate, 'America/Mexico_City')
-            ->startOfDay()
-            ->getTimestampMs();
-        $hourFromMs = $this->timeToMilliseconds($hourFrom);
+        $planCollDateMs = $effectivePlanDate->getTimestampMs();
+        $hourFromMs = $this->timeToMilliseconds($effectiveHourFrom);
         $hourToMs = $this->timeToMilliseconds($hourTo);
 
         $url = $baseUrl . self::ORDER_PICKUP_ENDPOINT;
@@ -620,10 +641,192 @@ class PaquetexpressShipmentService implements ShippingLabelProvider
             'env' => $env,
             'pickup_order_number' => $pickupOrder,
             'pickup_date' => $pickupDate,
-            'hour_from' => $hourFrom,
+            'hour_from' => $effectiveHourFrom,
             'hour_to' => $hourTo,
             'latency' => $resBlock['time'] ?? null,
         ];
+    }
+
+    /**
+     * Consulta la trazabilidad completa de un envío vía Paquetexpress Tracking v3.
+     * Usa PAQUETEXPRESS_TRACKING_TOKEN si existe; en caso contrario cae al JWT de login RAD.
+     *
+     * @return array<string, mixed>
+     */
+    public function fetchTrackingHistory(string $trackingNumber, ?string $envOverride = null, bool $forceRefresh = false): array
+    {
+        $cleanTracking = preg_replace('/[^A-Za-z0-9\-]/', '', trim($trackingNumber)) ?? '';
+        if ($cleanTracking === '') {
+            return [
+                'ok' => false,
+                'error_code' => 'INVALID_TRACKING',
+                'message' => 'Número de rastreo inválido para consultar trazabilidad.',
+            ];
+        }
+
+        $config = $this->settingService->getPaquetexpressConfig();
+        [$env, $baseUrl] = $this->resolveEnvironment($config, $envOverride);
+        $cacheTtl = (int) ($config['tracking_cache_ttl'] ?? 300);
+        $cacheKey = "pqx_tracking_v3:{$env}:{$cleanTracking}";
+
+        if (! $forceRefresh && $cacheTtl > 0) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && ! empty($cached['ok'])) {
+                $cached['from_cache'] = true;
+
+                return $cached;
+            }
+        }
+
+        $token = trim((string) ($config['tracking_token'] ?? ''));
+        $authMode = 'dedicated_token';
+
+        if ($token === '') {
+            if (! $config['has_rad_credentials']) {
+                return [
+                    'ok' => false,
+                    'error_code' => 'MISSING_CREDENTIALS',
+                    'message' => 'Configura PAQUETEXPRESS_TRACKING_TOKEN (o las credenciales RAD) en .env para consultar el rastreo.',
+                ];
+            }
+
+            $auth = $this->authenticate($config, $baseUrl, $env);
+            if (! $auth['ok']) {
+                return $auth;
+            }
+
+            $token = (string) $auth['token'];
+            $authMode = 'rad_login_jwt';
+        }
+
+        $url = $baseUrl . self::TRACKING_HISTORY_ENDPOINT . '/' . rawurlencode($cleanTracking) . '/' . rawurlencode($token);
+
+        try {
+            $response = Http::timeout((int) $config['timeout'])
+                ->acceptJson()
+                ->get($url);
+        } catch (ConnectionException $e) {
+            Log::warning('Paquetexpress tracking timeout/connection error', [
+                'env' => $env,
+                'tracking_number' => $cleanTracking,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'error_code' => 'CONNECTION_ERROR',
+                'message' => 'No se pudo conectar con Paquetexpress para consultar el rastreo. Intenta nuevamente.',
+            ];
+        } catch (Throwable $e) {
+            Log::warning('Paquetexpress tracking unexpected error', [
+                'env' => $env,
+                'tracking_number' => $cleanTracking,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'error_code' => 'HTTP_ERROR',
+                'message' => 'Ocurrió un error inesperado al consultar la trazabilidad en Paquetexpress.',
+            ];
+        }
+
+        $json = $response->json();
+        $resBlock = is_array($json) ? ($json['body']['response'] ?? []) : [];
+        $messages = $this->extractMessages($resBlock['messages'] ?? null);
+
+        if (! $response->successful() || empty($resBlock['success'])) {
+            Log::warning('Paquetexpress tracking rejected', [
+                'env' => $env,
+                'tracking_number' => $cleanTracking,
+                'http_status' => $response->status(),
+                'auth_mode' => $authMode,
+                'messages' => $messages,
+            ]);
+
+            return [
+                'ok' => false,
+                'error_code' => $messages[0]['code'] ?? ('HTTP_' . $response->status()),
+                'message' => $this->formatApiError($messages, 'Paquetexpress no devolvió información de rastreo para esta guía.'),
+                'api_messages' => $messages,
+            ];
+        }
+
+        $rawEvents = is_array($resBlock['data'] ?? null) ? $resBlock['data'] : [];
+        $events = [];
+
+        foreach ($rawEvents as $idx => $raw) {
+            if (! is_array($raw)) {
+                continue;
+            }
+
+            $code = trim((string) ($raw['eventoId'] ?? ''));
+            $rawStatus = isset($raw['status']) ? (string) $raw['status'] : null;
+            $rawDesc = isset($raw['eventoDescripcion']) ? (string) $raw['eventoDescripcion'] : null;
+            $meta = PaquetexpressTrackingCatalog::describeEvent($code, $rawStatus, $rawDesc);
+
+            $epochMs = isset($raw['fechahora']) && is_numeric($raw['fechahora'])
+                ? (int) $raw['fechahora']
+                : 0;
+
+            $events[] = [
+                'seq' => $idx,
+                'code' => $meta['code'],
+                'label' => $meta['label'],
+                'description' => $meta['description'],
+                'category' => $meta['category'],
+                'step' => $meta['step'],
+                'public_visible' => $meta['public_visible'],
+                'date' => $this->cleanText($raw['fecha'] ?? '', 80),
+                'time' => $this->cleanText($raw['hora'] ?? '', 30),
+                'branch' => $this->cleanText($raw['sucursal'] ?? '', 80),
+                'origin_branch' => $this->cleanText($raw['sucursalOrigen'] ?? '', 40),
+                'destination_branch' => $this->cleanText($raw['sucursalDestino'] ?? '', 40),
+                'city' => $this->cleanText($raw['ciudadEvento'] ?? '', 120),
+                'destination_city' => $this->cleanText($raw['ciudadDestino'] ?? '', 120),
+                'promise_date' => $this->cleanText($raw['promesa'] ?? '', 80),
+                'guide' => $this->cleanText($raw['guia'] ?? '', 60),
+                'tracking_number' => $this->cleanText($raw['rastreo'] ?? $cleanTracking, 60),
+                'reference' => $this->cleanText($raw['referencia'] ?? '', 80),
+                'delivery_type' => $this->cleanText($raw['tipoEntrega'] ?? '', 30),
+                'epoch_ms' => $epochMs,
+            ];
+        }
+
+        // Ordenar más reciente primero para la línea de tiempo
+        usort($events, static function (array $a, array $b): int {
+            if ($a['epoch_ms'] === $b['epoch_ms']) {
+                return $b['seq'] <=> $a['seq'];
+            }
+
+            return $b['epoch_ms'] <=> $a['epoch_ms'];
+        });
+
+        $summary = PaquetexpressTrackingCatalog::summarizeHistory($events);
+        $nowMx = now('America/Mexico_City');
+
+        $result = [
+            'ok' => true,
+            'env' => $env,
+            'tracking_number' => $cleanTracking,
+            'events' => array_map(static function (array $e): array {
+                unset($e['seq']);
+
+                return $e;
+            }, $events),
+            'summary' => $summary,
+            'checked_at' => $nowMx->toIso8601String(),
+            'checked_at_formatted' => $nowMx->format('d/m/Y H:i'),
+            'latency' => $resBlock['time'] ?? null,
+            'from_cache' => false,
+            'auth_mode' => $authMode,
+        ];
+
+        if ($cacheTtl > 0) {
+            Cache::put($cacheKey, $result, $cacheTtl);
+        }
+
+        return $result;
     }
 
     /**

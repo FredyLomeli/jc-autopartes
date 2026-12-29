@@ -2,6 +2,7 @@
 
 use App\Jobs\SyncMercadoLibreIncrementalJob;
 use App\Jobs\SyncMercadoLibreOrdersJob;
+use App\Jobs\SyncPaquetexpressTrackingJob;
 use App\Services\MercadoLibre\MercadoLibreCatalogSyncService;
 use App\Services\MercadoLibre\MercadoLibreSyncEventService;
 use Illuminate\Foundation\Inspiring;
@@ -53,3 +54,7 @@ Schedule::call(static function () {
     ->name('mercadolibre-prune-sync-events')
     ->dailyAt('03:30')
     ->timezone('America/Mexico_City');
+
+Schedule::job(new SyncPaquetexpressTrackingJob(limit: 30))
+    ->everyTwoHours()
+    ->withoutOverlapping();

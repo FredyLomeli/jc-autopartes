@@ -94,6 +94,7 @@ class SettingController extends Controller
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY] = $pqxConfig['default_sat_key'];
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING] = $pqxConfig['default_packaging'];
         $settings[CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED] = $pqxConfig['insurance_enabled'] ? '1' : '0';
+        $settings[CompanySettingService::KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED] = $pqxConfig['auto_mark_delivered'] ? '1' : '0';
 
         $meliStatus = $this->meliOAuthService->getConnectionStatus();
         $mpStatus = $this->mpOAuthService->getConnectionStatus();
@@ -153,8 +154,11 @@ class SettingController extends Controller
                 'default_packaging' => $pqxConfig['default_packaging'],
                 'packaging_options' => PaquetexpressShipmentService::PACKAGING_OPTIONS,
                 'insurance_enabled' => $pqxConfig['insurance_enabled'],
+                'auto_mark_delivered' => $pqxConfig['auto_mark_delivered'],
                 'has_quoter_credentials' => $pqxConfig['has_quoter_credentials'],
                 'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
+                'has_dedicated_tracking_token' => $pqxConfig['has_dedicated_tracking_token'],
+                'has_tracking_credentials' => $pqxConfig['has_tracking_credentials'],
             ],
         ]);
     }
@@ -204,6 +208,7 @@ class SettingController extends Controller
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY => ['nullable', 'regex:/^[0-9]{8}$/'],
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING => ['nullable', 'string', 'max:20'],
             'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['nullable'],
+            'settings.' . CompanySettingService::KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED => ['nullable'],
         ]);
 
         $settings = $validated['settings'] ?? [];
@@ -344,6 +349,7 @@ class SettingController extends Controller
             CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_SAT_KEY => ['string', 'Clave SAT por defecto (productIdSAT)'],
             CompanySettingService::KEY_PAQUETEXPRESS_DEFAULT_PACKAGING => ['string', 'Embalaje por defecto Carta Porte'],
             CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED => ['boolean', 'Activar seguro de cobertura amplia en Paquetexpress'],
+            CompanySettingService::KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED => ['boolean', 'Marcar pedido como Entregado automáticamente al confirmar entrega en Paquetexpress'],
         ];
 
         $upperKeys = [
@@ -360,7 +366,10 @@ class SettingController extends Controller
                 continue;
             }
 
-            if ($key === CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED) {
+            if (in_array($key, [
+                CompanySettingService::KEY_PAQUETEXPRESS_INSURANCE_ENABLED,
+                CompanySettingService::KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED,
+            ], true)) {
                 $val = filter_var($settings[$key], FILTER_VALIDATE_BOOL) ? '1' : '0';
             } elseif (in_array($key, $upperKeys, true)) {
                 $val = mb_strtoupper(trim((string) ($settings[$key] ?? '')));

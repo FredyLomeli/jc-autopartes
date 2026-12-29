@@ -65,6 +65,10 @@ return [
                 ?: (env('PAQUETEXPRESS_RAD_PASSWORD') ? base64_encode((string) env('PAQUETEXPRESS_RAD_PASSWORD')) : ''),
             'client_id' => env('PAQUETEXPRESS_CLIENT_ID', ''),
         ],
+        'tracking' => [
+            'token' => env('PAQUETEXPRESS_TRACKING_TOKEN', ''),
+            'cache_ttl' => (int) env('PAQUETEXPRESS_TRACKING_CACHE_TTL', 300),
+        ],
     ],
 
 ];

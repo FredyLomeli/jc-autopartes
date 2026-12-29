@@ -970,6 +970,13 @@ class MercadoLibreCatalogSyncService
             }
 
             $targetStock = (int) $mapped['target_stock'];
+            $remoteStatus = strtolower((string) ($payload['status'] ?? 'active'));
+            // Al pausar una publicación única en ML, la API conserva available_quantity > 0;
+            // no sobrescribir stock=0 local con el eco de ese webhook paused.
+            if (! $isNew && $remoteStatus === 'paused' && (int) $product->stock === 0 && $targetStock > 0) {
+                $targetStock = 0;
+            }
+
             if ($isNew || (int) $product->stock !== $targetStock) {
                 $this->stockService->setStock($product, $targetStock);
             }

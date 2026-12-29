@@ -694,4 +694,107 @@ class MercadoLibreBidirectionalSyncTest extends TestCase
         $this->assertTrue((bool) $customProduct->is_featured);
         $this->assertSame('B', $customProduct->condition);
     }
+
+    public function test_outbound_stock_sync_pauses_item_when_ml_rejects_zero_stock_and_webhook_echo_preserves_zero_stock(): void
+    {
+        $this->createConnectedMeliToken();
+
+        $product = Product::query()->create([
+            'mercadolibre_id' => 'MLM3998736579',
+            'title' => 'Tapa Centro Rin Chevrolet Cruze 2011-2016',
+            'slug' => 'tapa-centro-rin-chevrolet-cruze-2011-2016',
+            'sku' => 'CHCRU11-2124',
+            'category' => 'Carrocería y Colisión',
+            'vehicle_brand' => 'Chevrolet',
+            'vehicle_model' => 'Cruze',
+            'year_start' => 2011,
+            'year_end' => 2016,
+            'condition' => 'A',
+            'price' => 260.10,
+            'stock' => 0,
+            'status' => 'published',
+        ]);
+
+        Http::fake([
+            'https://api.mercadolibre.com/items/MLM3998736579*' => Http::sequence()
+                // 1. Outbound sync (stock=0): GET remote active stock=1
+                ->push(['id' => 'MLM3998736579', 'status' => 'active', 'available_quantity' => 1], 200)
+                // 2. First PUT {available_quantity: 0, status: paused} rejected by ML
+                ->push([
+                    'message' => 'Validation error',
+                    'cause' => [
+                        ['type' => 'error', 'message' => 'Stock of item should be more than 0.'],
+                    ],
+                ], 400)
+                // 3. Fallback PUT {status: paused} succeeds
+                ->push(['id' => 'MLM3998736579', 'status' => 'paused', 'available_quantity' => 1], 200)
+                // 4. Inbound webhook echo returns paused with available_quantity=1
+                ->push([
+                    'id' => 'MLM3998736579',
+                    'title' => 'Tapa Centro Rin Chevrolet Cruze 2011-2016',
+                    'status' => 'paused',
+                    'available_quantity' => 1,
+                    'price' => 335.00,
+                    'attributes' => [
+                        ['id' => 'BRAND', 'value_name' => 'Chevrolet'],
+                        ['id' => 'MODEL', 'value_name' => 'Cruze'],
+                        ['id' => 'SELLER_SKU', 'value_name' => 'CHCRU11-2124'],
+                    ],
+                    'pictures' => [],
+                ], 200)
+                // 5. Reactivation after cancel/restock: GET remote paused stock=1
+                ->push(['id' => 'MLM3998736579', 'status' => 'paused', 'available_quantity' => 1], 200)
+                // 6. PUT {available_quantity: 1, status: active} succeeds
+                ->push(['id' => 'MLM3998736579', 'status' => 'active', 'available_quantity' => 1], 200),
+        ]);
+
+        // 1. Outbound sync pauses ML despite HTTP 400 on available_quantity=0
+        (new SyncProductStockToMercadoLibreJob($product->id))->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(StockService::class),
+        );
+
+        $putPayloads = collect(Http::recorded())
+            ->filter(fn (array $pair) => $pair[0]->method() === 'PUT' && str_contains($pair[0]->url(), '/items/MLM3998736579'))
+            ->map(fn (array $pair) => $pair[0]->data())
+            ->values()
+            ->all();
+
+        $this->assertCount(2, $putPayloads);
+        $this->assertSame(['available_quantity' => 0, 'status' => 'paused'], $putPayloads[0]);
+        $this->assertSame(['status' => 'paused'], $putPayloads[1]);
+
+        // 2. Inbound webhook echo with status=paused & available_quantity=1 preserves local stock=0 and sets draft
+        (new ProcessMercadoLibreWebhookJob('items', '/items/MLM3998736579', '99887766'))->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(MercadoLibreCatalogSyncService::class),
+            app(MercadoLibreOrdersSyncService::class),
+        );
+
+        $product->refresh();
+        $this->assertSame(0, $product->stock);
+        $this->assertSame('draft', $product->status);
+
+        // 3. Restocking to 1 reactivates ML AND sets local status back to published
+        $product->update(['stock' => 1]);
+        (new SyncProductStockToMercadoLibreJob($product->id))->handle(
+            app(MarketplaceClient::class),
+            app(MercadoLibreOAuthService::class),
+            app(StockService::class),
+        );
+
+        $product->refresh();
+        $this->assertSame('published', $product->status);
+
+        $allPuts = collect(Http::recorded())
+            ->filter(fn (array $pair) => $pair[0]->method() === 'PUT' && str_contains($pair[0]->url(), '/items/MLM3998736579'))
+            ->map(fn (array $pair) => $pair[0]->data())
+            ->values()
+            ->all();
+
+        $this->assertCount(3, $allPuts);
+        $this->assertSame(['available_quantity' => 1, 'status' => 'active'], $allPuts[2]);
+    }
 }

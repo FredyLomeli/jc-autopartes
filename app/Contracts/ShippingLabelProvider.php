@@ -45,4 +45,11 @@ interface ShippingLabelProvider
      * @return array<string, mixed>
      */
     public function schedulePickup(string $trackingNumber, int $packageCount, array $options = []): array;
+
+    /**
+     * Consulta el historial de trazabilidad (Tracking v3) de una guía de Paquetexpress.
+     *
+     * @return array<string, mixed>
+     */
+    public function fetchTrackingHistory(string $trackingNumber, ?string $envOverride = null, bool $forceRefresh = false): array;
 }

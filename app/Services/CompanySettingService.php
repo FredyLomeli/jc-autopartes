@@ -62,6 +62,8 @@ class CompanySettingService
 
     public const KEY_PAQUETEXPRESS_INSURANCE_ENABLED = 'paquetexpress_insurance_enabled';
 
+    public const KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED = 'paquetexpress_auto_mark_delivered';
+
     public const SHIPPING_MODE_SIMULATED = 'simulated';
 
     public const SHIPPING_MODE_PAQUETEXPRESS = 'paquetexpress';
@@ -556,7 +558,12 @@ class CompanySettingService
      *     rad_password_base64: string,
      *     client_id: string,
      *     has_quoter_credentials: bool,
-     *     has_rad_credentials: bool
+     *     has_rad_credentials: bool,
+     *     tracking_token: string,
+     *     tracking_cache_ttl: int,
+     *     has_dedicated_tracking_token: bool,
+     *     has_tracking_credentials: bool,
+     *     auto_mark_delivered: bool
      * }
      */
     public function getPaquetexpressConfig(): array
@@ -653,6 +660,12 @@ class CompanySettingService
         $hasQuoterCredentials = $quoterUser !== '' && $quoterPassword !== '' && $quoterToken !== '';
         $hasRadCredentials = $radUser !== '' && $radPasswordBase64 !== '' && $clientId !== '';
 
+        $trackingToken = trim((string) config('services.paquetexpress.tracking.token', ''));
+        $trackingCacheTtl = max(0, (int) config('services.paquetexpress.tracking.cache_ttl', 300));
+        $hasDedicatedTrackingToken = $trackingToken !== '';
+        $hasTrackingCredentials = $hasDedicatedTrackingToken || $hasRadCredentials;
+        $autoMarkDelivered = filter_var($all[self::KEY_PAQUETEXPRESS_AUTO_MARK_DELIVERED] ?? '0', FILTER_VALIDATE_BOOL);
+
         return [
             'mode' => $mode,
             'env' => $env,
@@ -681,6 +694,11 @@ class CompanySettingService
             'client_id' => $clientId,
             'has_quoter_credentials' => $hasQuoterCredentials,
             'has_rad_credentials' => $hasRadCredentials,
+            'tracking_token' => $trackingToken,
+            'tracking_cache_ttl' => $trackingCacheTtl,
+            'has_dedicated_tracking_token' => $hasDedicatedTrackingToken,
+            'has_tracking_credentials' => $hasTrackingCredentials,
+            'auto_mark_delivered' => $autoMarkDelivered,
         ];
     }
 

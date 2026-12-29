@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\CompanySettingService;
 use App\Services\Shipping\PaquetexpressShipmentService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
@@ -304,9 +305,10 @@ class PaquetexpressShipmentServiceTest extends TestCase
             && ! str_contains($req->url(), 'measure=4x6'));
 
         // 2. Programar recolección
+        $tomorrow = now('America/Mexico_City')->addDay()->format('Y-m-d');
         $pickupRes = $this->actingAs($this->admin)
             ->post(route('admin.orders.paquetexpress.pickup', $this->shippingOrder), [
-                'pickup_date' => '2026-12-28',
+                'pickup_date' => $tomorrow,
                 'hour_from' => '11:00',
                 'hour_to' => '14:00',
             ]);
@@ -392,5 +394,64 @@ class PaquetexpressShipmentServiceTest extends TestCase
             ->assertSessionHas('success');
 
         $this->assertSame('05169990099', $this->shippingOrder->fresh()->trackingNumber());
+    }
+
+    public function test_schedule_pickup_allows_same_day_future_window_clamps_active_window_and_rejects_past_window(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 12, 28, 11, 11, 0, 'America/Mexico_City'));
+
+        try {
+            Http::fake([
+                'https://qaglp.paquetexpress.com.mx/RadRestFul/api/rad/loginv1/login' => Http::response([
+                    'body' => ['response' => ['success' => true, 'data' => ['token' => 'JWT_SAMEDAY']]],
+                ], 200),
+                'https://qaglp.paquetexpress.com.mx/RadRestFul/api/rad/v1/order' => Http::response([
+                    'body' => ['response' => ['success' => true, 'data' => 'OR9990001']],
+                ], 200),
+            ]);
+
+            $service = app(PaquetexpressShipmentService::class);
+
+            // 1. Mismo día con hora futura (12:00–17:00) -> planCollDate = 2026-12-28 12:00 MX (NO medianoche)
+            $future = $service->schedulePickup('11168706373', 1, [
+                'pickup_date' => '2026-12-28',
+                'hour_from' => '12:00',
+                'hour_to' => '17:00',
+                'env' => 'qa',
+            ]);
+            $this->assertTrue($future['ok']);
+            $this->assertSame('12:00', $future['hour_from']);
+            $expectedFutureMs = Carbon::create(2026, 12, 28, 12, 0, 0, 'America/Mexico_City')->getTimestampMs();
+            Http::assertSent(fn (HttpRequest $req) => str_ends_with($req->url(), '/rad/v1/order')
+                && $req->data()['body']['request']['data'][0]['planCollDate'] === $expectedFutureMs);
+
+            // 2. Ventana ya iniciada (11:00–17:00) -> ajusta planCollDate a now + 2 min (11:13 MX)
+            $clamped = $service->schedulePickup('11168706373', 1, [
+                'pickup_date' => '2026-12-28',
+                'hour_from' => '11:00',
+                'hour_to' => '17:00',
+                'env' => 'qa',
+            ]);
+            $this->assertTrue($clamped['ok']);
+            $this->assertSame('11:13', $clamped['hour_from']);
+            $expectedClampedMs = Carbon::create(2026, 12, 28, 11, 13, 0, 'America/Mexico_City')->getTimestampMs();
+            Http::assertSent(fn (HttpRequest $req) => str_ends_with($req->url(), '/rad/v1/order')
+                && $req->data()['body']['request']['data'][0]['planCollDate'] === $expectedClampedMs);
+
+            $sentBeforePast = count(Http::recorded());
+
+            // 3. Ventana vencida (09:00–11:00) -> rechaza localmente sin llamar a la API
+            $past = $service->schedulePickup('11168706373', 1, [
+                'pickup_date' => '2026-12-28',
+                'hour_from' => '09:00',
+                'hour_to' => '11:00',
+                'env' => 'qa',
+            ]);
+            $this->assertFalse($past['ok']);
+            $this->assertSame('PAST_PICKUP_WINDOW', $past['error_code']);
+            $this->assertCount($sentBeforePast, Http::recorded());
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

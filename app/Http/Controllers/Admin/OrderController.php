@@ -55,6 +55,8 @@ class OrderController extends Controller
             'paquetexpressMeta' => [
                 'env' => $pqxConfig['env'],
                 'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
+                'has_tracking_credentials' => $pqxConfig['has_tracking_credentials'],
+                'auto_mark_delivered' => $pqxConfig['auto_mark_delivered'],
                 'default_sat_key' => $pqxConfig['default_sat_key'],
                 'default_packaging' => $pqxConfig['default_packaging'],
                 'insurance_enabled' => $pqxConfig['insurance_enabled'],
@@ -231,5 +233,26 @@ class OrderController extends Controller
         $folio = $result['pickup_order']['order_number'] ?? '';
 
         return redirect()->back()->with('success', "Orden de recolección programada correctamente: {$folio}.");
+    }
+
+    public function refreshPaquetexpressTracking(Order $order): RedirectResponse
+    {
+        $result = $this->adminOrderService->refreshPaquetexpressTracking(
+            $order,
+            forceRefresh: true,
+            allowAutoMarkDelivered: false,
+        );
+
+        if (empty($result['ok'])) {
+            return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No fue posible actualizar la trazabilidad del envío.']);
+        }
+
+        $count = (int) ($result['tracking']['summary']['events_count'] ?? 0);
+        $latest = (string) ($result['tracking']['summary']['latest_label'] ?? '');
+        $msg = $count > 0
+            ? "Rastreo actualizado ({$count} evento(s)). Último estatus: {$latest}."
+            : 'Rastreo consultado correctamente. Paquetexpress aún no registra movimientos para esta guía.';
+
+        return redirect()->back()->with('success', $msg);
     }
 }

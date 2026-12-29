@@ -1,8 +1,8 @@
 # Integración API Paquetexpress — Especificación Completa y Plan (Bloque D)
 
-**Última actualización:** 27 de diciembre de 2026 (Slices D1 y D3 Completados — QA Aprobado)  
+**Última actualización:** 28 de diciembre de 2026 (Bloque D — Slices D1, D3 y D4 Completados — QA Aprobado)  
 **Rama activa:** `feat/meli-sync-real`  
-**Estado:** **Slices D1 y D3 QA Aprobados** (PDF Hoja Carta, sin `4×6"` ni ZPL en UI; candado `paid` + `ready_to_ship`). **Siguiente paso:** **Slice D4 (Trazabilidad v3)**.  
+**Estado:** **Bloque D (Slices D1, D3 y D4) Completado — QA Aprobado (28 dic 2026)** (cotizador real, Carta Porte / PDF Hoja Carta, recolección mismo día `planCollDate`, cancelación, Tracking v3 con JWT RAD + job cada 2 h + toggle auto-entregado y rastreo público `/rastreo`).  
 **Bitácora de acuerdos:** [registro_decisiones.md](registro_decisiones.md)  
 **Estado general del proyecto:** [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md)
 
@@ -223,4 +223,4 @@ docker exec -i jc-autopartes-app php artisan test tests/Feature/PaquetexpressQuo
 | **D1** | `PaquetexpressQuoteProvider` + `ShippingQuoteManager` + ajustes en `/admin/ajustes` + botón de prueba QA/Real + ajuste de doble IVA + UX de checkout | **Completado — QA Aprobado (27 dic 2026)** |
 | **D2** | Consulta/validación de colonia exacta en checkout | **No requerido para cotizar** (QA aceptó cotizar por C.P. sin colonia exacta; la separación calle/número exterior se cubrirá directamente dentro de **Slice D3**). |
 | **D3** | Emisión de Carta Porte / Guía (`POST /rad/v1/guia`), **PDF Hoja Carta** (`GenCartaPorte?trackingNoGen=...`), cancelación (`cancelguia`) y orden de recolección (`rad/v1/order`) desde `/admin/pedidos/{id}` + botón **Probar Login RAD** | **Completado — QA Aprobado (27 dic 2026)** *(PDF Hoja Carta, sin `4×6"` ni ZPL; candado `paid` + `ready_to_ship`, layout móvil corregido y flujo `OR...` + cancelación validados en vivo.)* |
-| **D4** | Trazabilidad (`GET /ptxws/rest/api/v3/guia/historico/{rastreo}/{token}`) con mapeo de los 30 estatus de `StatusList_Tracking v4.9.xlsx` en `/admin/pedidos/{id}` y seguimiento del cliente | Posterior a Slice D3. |
+| **D4** | Trazabilidad (`GET /ptxws/rest/api/v3/guia/historico/{rastreo}/{token}`) con mapeo de los 30 estatus de `StatusList_Tracking v4.9.xlsx`, job automático cada 2 h, toggle `auto_mark_delivered`, panel en `/admin/pedidos/{id}` y seguimiento público `/rastreo` | **Completado — QA Aprobado (28 dic 2026)** *(validado en vivo con JWT RAD en `JC-2026-00015`/`18`; sin requerir `PAQUETEXPRESS_TRACKING_TOKEN`.)* |

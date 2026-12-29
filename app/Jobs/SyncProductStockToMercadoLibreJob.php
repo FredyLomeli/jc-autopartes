@@ -75,7 +75,9 @@ class SyncProductStockToMercadoLibreJob implements ShouldQueue
             }
 
             // Evita ecos y bucles infinitos si Mercado Libre ya tiene la misma existencia y estado coherente
-            if ($remoteStock === $targetStock && (($targetStock > 0 && $remoteStatus === 'active') || ($targetStock === 0 && $remoteStatus === 'paused'))) {
+            // (al pausar, ML puede conservar available_quantity > 0 internamente).
+            if (($targetStock > 0 && $remoteStatus === 'active' && $remoteStock === $targetStock)
+                || ($targetStock <= 0 && $remoteStatus === 'paused')) {
                 return;
             }
 
@@ -87,6 +89,10 @@ class SyncProductStockToMercadoLibreJob implements ShouldQueue
             }
 
             $client->updateAvailableStock($externalId, $targetStock, $targetStatus);
+
+            if ($targetStatus === 'active' && $product->status === 'draft' && $product->mercadolibre_sync_status !== 'closed') {
+                $product->update(['status' => 'published']);
+            }
 
             $effectiveStatus = $targetStatus ?? $remoteStatus;
             app(MercadoLibreSyncEventService::class)->record(

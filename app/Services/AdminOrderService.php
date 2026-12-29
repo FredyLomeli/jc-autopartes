@@ -142,8 +142,8 @@ class AdminOrderService
             'tracking_number' => $order->trackingNumber(),
             'order_status' => $order->order_status,
             'order_status_label' => $order->orderStatusLabel(),
-            'paid_at_formatted' => $order->paid_at ? $order->paid_at->format('d/m/Y H:i') : null,
-            'created_at_formatted' => $order->created_at ? $order->created_at->format('d/m/Y H:i') : null,
+            'paid_at_formatted' => $order->paid_at ? $order->paid_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
+            'created_at_formatted' => $order->created_at ? $order->created_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
         ];
     }
 
@@ -232,6 +232,11 @@ class AdminOrderService
             'tracking_number' => $order->trackingNumber(),
             'paquetexpress_shipment' => $order->metadata['paquetexpress_shipment'] ?? null,
             'paquetexpress_shipment_history' => array_values((array) ($order->metadata['paquetexpress_shipment_history'] ?? [])),
+            'paquetexpress_tracking' => $order->metadata['paquetexpress_tracking'] ?? null,
+            'can_refresh_paquetexpress_tracking' => $this->resolveTrackablePaquetexpressNumber($order) !== null,
+            'can_mark_delivered_from_tracking' => $order->isShipping()
+                && $order->order_status === Order::STATUS_SHIPPED
+                && ! empty($order->metadata['paquetexpress_tracking']['summary']['is_delivered']),
             'paquetexpress_draft_destination' => $this->buildPaquetexpressDraftDestination($order),
             'paquetexpress_draft_packages' => $this->buildPaquetexpressDraftPackages($order),
             'can_generate_paquetexpress_guide' => $order->isShipping()
@@ -267,15 +272,15 @@ class AdminOrderService
                 'gateway' => $refund->gateway,
                 'gateway_refund_id' => $refund->gateway_refund_id,
                 'processed_by' => $refund->relationLoaded('processedBy') ? $refund->processedBy?->name : null,
-                'created_at_formatted' => $refund->created_at ? $refund->created_at->format('d/m/Y H:i') : null,
+                'created_at_formatted' => $refund->created_at ? $refund->created_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
             ])->all() : [],
             'mercadopago_preference_id' => $order->mercadopago_preference_id,
             'mercadopago_merchant_order_id' => $order->mercadopago_merchant_order_id,
             'mercadopago_payment_id' => $order->mercadopago_payment_id,
             'mercadopago_payment_type' => $order->mercadopago_payment_type,
-            'paid_at_formatted' => $order->paid_at ? $order->paid_at->format('d/m/Y H:i') : null,
-            'cancelled_at_formatted' => $order->cancelled_at ? $order->cancelled_at->format('d/m/Y H:i') : null,
-            'created_at_formatted' => $order->created_at ? $order->created_at->format('d/m/Y H:i') : null,
+            'paid_at_formatted' => $order->paid_at ? $order->paid_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
+            'cancelled_at_formatted' => $order->cancelled_at ? $order->cancelled_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
+            'created_at_formatted' => $order->created_at ? $order->created_at->copy()->timezone('America/Mexico_City')->format('d/m/Y H:i') : null,
             'items' => $items,
         ];
     }
@@ -576,6 +581,107 @@ class AdminOrderService
         return [
             'ok' => true,
             'pickup_order' => $pickupOrder,
+        ];
+    }
+
+    /**
+     * Determina si el pedido tiene un número de guía rastreable con Paquetexpress.
+     *
+     * @return array{tracking_number: string, env: ?string}|null
+     */
+    public function resolveTrackablePaquetexpressNumber(Order $order): ?array
+    {
+        if (! $order->isShipping()) {
+            return null;
+        }
+
+        $shipment = $order->metadata['paquetexpress_shipment'] ?? null;
+        if (is_array($shipment) && ($shipment['status'] ?? '') === 'active' && ! empty($shipment['tracking_number'])) {
+            return [
+                'tracking_number' => trim((string) $shipment['tracking_number']),
+                'env' => isset($shipment['env']) && $shipment['env'] !== '' ? (string) $shipment['env'] : null,
+            ];
+        }
+
+        $trackingNumber = $order->trackingNumber();
+        $carrier = $order->trackingCarrier();
+        if ($trackingNumber !== null && ($carrier === null || stripos($carrier, 'paquetexpress') !== false)) {
+            return [
+                'tracking_number' => $trackingNumber,
+                'env' => null,
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Consulta y persiste el historial de trazabilidad Paquetexpress (Tracking v3) en metadata.
+     *
+     * @return array<string, mixed>
+     */
+    public function refreshPaquetexpressTracking(
+        Order $order,
+        bool $forceRefresh = true,
+        bool $allowAutoMarkDelivered = false,
+    ): array {
+        $trackable = $this->resolveTrackablePaquetexpressNumber($order);
+        if ($trackable === null) {
+            return [
+                'ok' => false,
+                'message' => 'Este pedido no cuenta con una guía activa de Paquetexpress para rastrear.',
+            ];
+        }
+
+        $result = $this->shippingLabelProvider->fetchTrackingHistory(
+            $trackable['tracking_number'],
+            $trackable['env'],
+            $forceRefresh,
+        );
+
+        if (empty($result['ok'])) {
+            return $result;
+        }
+
+        $snapshot = [
+            'tracking_number' => (string) $result['tracking_number'],
+            'env' => (string) ($result['env'] ?? 'qa'),
+            'checked_at' => (string) ($result['checked_at'] ?? now('America/Mexico_City')->toIso8601String()),
+            'checked_at_formatted' => (string) ($result['checked_at_formatted'] ?? now('America/Mexico_City')->format('d/m/Y H:i')),
+            'latency' => $result['latency'] ?? null,
+            'auth_mode' => $result['auth_mode'] ?? null,
+            'summary' => $result['summary'] ?? [],
+            'events' => array_slice(array_values((array) ($result['events'] ?? [])), 0, 50),
+        ];
+
+        $metadata = $order->metadata ?? [];
+        $metadata['paquetexpress_tracking'] = $snapshot;
+        $order->metadata = $metadata;
+        $order->save();
+
+        $autoMarkedDelivered = false;
+        if (
+            $allowAutoMarkDelivered
+            && $order->order_status === Order::STATUS_SHIPPED
+            && ! empty($snapshot['summary']['is_delivered'])
+            && app(CompanySettingService::class)->getPaquetexpressConfig()['auto_mark_delivered']
+        ) {
+            $this->updateOrderStatus(
+                $order->fresh(),
+                Order::STATUS_DELIVERED,
+                'Entrega confirmada automáticamente por rastreo Paquetexpress.',
+                null,
+                null,
+                true,
+            );
+            $autoMarkedDelivered = true;
+        }
+
+        return [
+            'ok' => true,
+            'tracking' => $snapshot,
+            'from_cache' => (bool) ($result['from_cache'] ?? false),
+            'auto_marked_delivered' => $autoMarkedDelivered,
         ];
     }
 
