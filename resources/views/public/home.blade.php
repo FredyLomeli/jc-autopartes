@@ -89,10 +89,11 @@
                                                 {{ $banner->subtitle }}
                                             </p>
                                         @endif
-                                        @if($banner->button_text && $banner->button_url)
+                                        @php($safeBannerButtonUrl = \App\Services\CompanySettingService::sanitizePublicUrl($banner->button_url, true))
+                                        @if($banner->button_text && $safeBannerButtonUrl)
                                             <div class="pt-1.5 flex justify-end">
                                                 <a
-                                                    href="{{ $banner->button_url }}"
+                                                    href="{{ $safeBannerButtonUrl }}"
                                                     class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-hover text-white font-black text-xs lg:text-sm uppercase tracking-wider rounded-base transition shadow-lg"
                                                 >
                                                     <span>{{ $banner->button_text }}</span>
@@ -158,10 +159,11 @@
                                     {{ $banner->subtitle }}
                                 </p>
                             @endif
-                            @if($banner->button_text && $banner->button_url)
+                            @php($safeMobileBannerButtonUrl = \App\Services\CompanySettingService::sanitizePublicUrl($banner->button_url, true))
+                            @if($banner->button_text && $safeMobileBannerButtonUrl)
                                 <div class="pt-1">
                                     <a
-                                        href="{{ $banner->button_url }}"
+                                        href="{{ $safeMobileBannerButtonUrl }}"
                                         class="inline-flex items-center justify-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white font-black text-xs uppercase tracking-wider rounded-base transition shadow"
                                     >
                                         <span>{{ $banner->button_text }}</span>

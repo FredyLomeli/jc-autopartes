@@ -210,9 +210,11 @@ class OrderController extends Controller
             return redirect()->back()->withErrors(['paquetexpress' => $result['message'] ?? 'No se pudo descargar el PDF de la Carta Porte.']);
         }
 
+        $safeFilename = preg_replace('/[^A-Za-z0-9._-]/', '', (string) ($result['filename'] ?? 'CartaPorte.pdf')) ?: 'CartaPorte.pdf';
+
         return response($result['content'], 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="' . $result['filename'] . '"',
+            'Content-Disposition' => 'inline; filename="' . $safeFilename . '"',
         ]);
     }
 

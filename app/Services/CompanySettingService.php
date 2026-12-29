@@ -80,6 +80,121 @@ class CompanySettingService
     private const CACHE_TTL = 3600; // 1 hora en segundos
 
     /**
+     * Valida que una URL pública use esquema http/https (o ruta relativa interna si se permite).
+     */
+    public static function isSafePublicUrl(string $url, bool $allowRelative = false): bool
+    {
+        $clean = trim($url);
+        if ($clean === '' || preg_match('/[\x00-\x1F\x7F]/', $clean) === 1) {
+            return false;
+        }
+
+        if ($allowRelative && str_starts_with($clean, '/')) {
+            return ! str_starts_with($clean, '//') && ! str_contains($clean, '\\');
+        }
+
+        $parsed = parse_url($clean);
+        if (! is_array($parsed)) {
+            return false;
+        }
+
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = trim((string) ($parsed['host'] ?? ''));
+
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return false;
+        }
+
+        return filter_var($clean, FILTER_VALIDATE_URL) !== false;
+    }
+
+    /**
+     * Valida que una URL de mapa embebido pertenezca a un host oficial de Google Maps sobre HTTPS.
+     */
+    public static function isSafeGoogleMapsEmbedUrl(string $url): bool
+    {
+        $clean = trim($url);
+        if ($clean === '' || preg_match('/[\x00-\x1F\x7F]/', $clean) === 1) {
+            return false;
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+
+        $parsed = parse_url($clean);
+        if (! is_array($parsed)) {
+            return false;
+        }
+
+        if (strtolower((string) ($parsed['scheme'] ?? '')) !== 'https') {
+            return false;
+        }
+
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return false;
+        }
+
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+        $allowedHosts = [
+            'maps.google.com',
+            'maps.google.com.mx',
+            'google.com',
+            'www.google.com',
+            'google.com.mx',
+            'www.google.com.mx',
+        ];
+
+        if (! in_array($host, $allowedHosts, true)) {
+            return false;
+        }
+
+        $path = (string) ($parsed['path'] ?? '');
+        if (str_starts_with($path, '/maps/embed')) {
+            return true;
+        }
+
+        if (str_starts_with($path, '/maps')) {
+            $queryParams = [];
+            if (! empty($parsed['query'])) {
+                parse_str((string) $parsed['query'], $queryParams);
+            }
+
+            return strtolower((string) ($queryParams['output'] ?? '')) === 'embed';
+        }
+
+        return false;
+    }
+
+    public static function sanitizePublicUrl(?string $url, bool $allowRelative = false, ?string $fallback = null): ?string
+    {
+        $clean = trim((string) ($url ?? ''));
+        if ($clean !== '' && self::isSafePublicUrl($clean, $allowRelative)) {
+            return $clean;
+        }
+
+        if ($fallback !== null && self::isSafePublicUrl($fallback, $allowRelative)) {
+            return $fallback;
+        }
+
+        return null;
+    }
+
+    public static function sanitizeGoogleMapsEmbedUrl(?string $url, ?string $fallback = null): ?string
+    {
+        $clean = trim((string) ($url ?? ''));
+        if ($clean !== '' && self::isSafeGoogleMapsEmbedUrl($clean)) {
+            return $clean;
+        }
+
+        if ($fallback !== null && self::isSafeGoogleMapsEmbedUrl($fallback)) {
+            return $fallback;
+        }
+
+        return null;
+    }
+
+    /**
      * Obtiene todos los ajustes organizados en un array asociativo llave => valor.
      */
     public function getAll(): array
@@ -234,12 +349,12 @@ class CompanySettingService
             'whatsapp_number' => $whatsappNumber,
             'whatsapp_url' => $this->buildPrimaryWhatsappUrl(),
             'whatsapp_secondary_display' => $setting('contact_whatsapp_2', ''),
-            'whatsapp_secondary_url' => $setting('contact_whatsapp_2_url', ''),
+            'whatsapp_secondary_url' => self::sanitizePublicUrl($setting('contact_whatsapp_2_url', ''), false, '') ?? '',
             'phone_display' => $phoneDisplay,
             'phone_link' => $phoneLink,
             'email' => $email,
-            'maps_url' => $setting('contact_maps_url', ''),
-            'maps_embed' => $setting('contact_maps_embed', ''),
+            'maps_url' => self::sanitizePublicUrl($setting('contact_maps_url', ''), false, '') ?? '',
+            'maps_embed' => self::sanitizeGoogleMapsEmbedUrl($setting('contact_maps_embed', ''), '') ?? '',
             'hours' => [
                 'weekdays' => $weekdays,
                 'saturday' => $saturday,

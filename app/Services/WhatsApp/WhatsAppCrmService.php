@@ -61,6 +61,33 @@ class WhatsAppCrmService
         return $customer;
     }
 
+    public function canUserViewConversation(User $user, WhatsAppConversation $conversation): bool
+    {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        return $conversation->assigned_user_id === null
+            || (int) $conversation->assigned_user_id === (int) $user->id;
+    }
+
+    public function canUserReassignConversations(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    public function findConversationForCustomer(Customer $customer): ?WhatsAppConversation
+    {
+        $phone = $customer->normalized_phone ?: $this->normalizePhone($customer->phone);
+        if (! $phone) {
+            return null;
+        }
+
+        return WhatsAppConversation::query()
+            ->where('phone', $phone)
+            ->first();
+    }
+
     public function openOrCreateConversationForCustomer(
         Customer $customer,
         ?User $actor = null,
@@ -87,7 +114,9 @@ class WhatsAppCrmService
                     'is_simulated' => true,
                 ]);
 
-                if ($autoAssign) {
+                if ($actor && ! $actor->isAdmin() && $actor->is_active) {
+                    $conversation->update(['assigned_user_id' => $actor->id]);
+                } elseif ($autoAssign) {
                     $assigned = $this->autoAssignRoundRobin($conversation, $conversation->assigned_area);
                     if (! $assigned && $actor && $actor->is_active) {
                         $conversation->update(['assigned_user_id' => $actor->id]);
@@ -506,7 +535,18 @@ class WhatsAppCrmService
         $search = trim((string) ($filters['search'] ?? ''));
         $selectedId = isset($filters['conversation']) ? (int) $filters['conversation'] : null;
 
-        $query = WhatsAppConversation::query()
+        $canViewAll = $viewer->isAdmin();
+        $canReassign = $this->canUserReassignConversations($viewer);
+
+        $visibleQuery = WhatsAppConversation::query();
+        if (! $canViewAll) {
+            $visibleQuery->where(function (Builder $q) use ($viewer) {
+                $q->where('assigned_user_id', $viewer->id)
+                    ->orWhereNull('assigned_user_id');
+            });
+        }
+
+        $query = (clone $visibleQuery)
             ->with(['customer', 'assignedUser'])
             ->orderByDesc('last_message_at')
             ->orderByDesc('id');
@@ -540,41 +580,43 @@ class WhatsAppCrmService
 
         $activeConversation = null;
         if ($selectedId) {
-            $activeConversation = WhatsAppConversation::query()
+            $activeConversation = (clone $visibleQuery)
                 ->with(['customer', 'assignedUser', 'messages.sender'])
                 ->find($selectedId);
         } elseif ($conversations->isNotEmpty()) {
-            $activeConversation = WhatsAppConversation::query()
+            $activeConversation = (clone $visibleQuery)
                 ->with(['customer', 'assignedUser', 'messages.sender'])
                 ->find($conversations->first()->id);
         }
 
         $stats = [
-            'total' => WhatsAppConversation::query()->count(),
-            'open' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_OPEN)->count(),
-            'pending' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_PENDING)->count(),
-            'resolved' => WhatsAppConversation::query()->where('status', WhatsAppConversation::STATUS_RESOLVED)->count(),
-            'mine' => WhatsAppConversation::query()->where('assigned_user_id', $viewer->id)->count(),
-            'unassigned' => WhatsAppConversation::query()->whereNull('assigned_user_id')->count(),
-            'unread_total' => (int) WhatsAppConversation::query()->sum('unread_count'),
+            'total' => (clone $visibleQuery)->count(),
+            'open' => (clone $visibleQuery)->where('status', WhatsAppConversation::STATUS_OPEN)->count(),
+            'pending' => (clone $visibleQuery)->where('status', WhatsAppConversation::STATUS_PENDING)->count(),
+            'resolved' => (clone $visibleQuery)->where('status', WhatsAppConversation::STATUS_RESOLVED)->count(),
+            'mine' => (clone $visibleQuery)->where('assigned_user_id', $viewer->id)->count(),
+            'unassigned' => (clone $visibleQuery)->whereNull('assigned_user_id')->count(),
+            'unread_total' => (int) (clone $visibleQuery)->sum('unread_count'),
         ];
 
-        $agents = User::query()
-            ->where('is_active', true)
-            ->where('available_for_crm', true)
-            ->orderBy('name')
-            ->get()
-            ->map(fn (User $agent) => [
-                'id' => $agent->id,
-                'name' => $agent->name,
-                'role' => $agent->role ?? User::ROLE_ADMIN,
-                'role_label' => $agent->roleLabel(),
-                'area' => $agent->area ?? User::AREA_ADMIN,
-                'area_label' => $agent->areaLabel(),
-                'available_for_crm' => (bool) $agent->available_for_crm,
-            ])
-            ->values()
-            ->all();
+        $agents = $canReassign
+            ? User::query()
+                ->where('is_active', true)
+                ->where('available_for_crm', true)
+                ->orderBy('name')
+                ->get()
+                ->map(fn (User $agent) => [
+                    'id' => $agent->id,
+                    'name' => $agent->name,
+                    'role' => $agent->role ?? User::ROLE_ADMIN,
+                    'role_label' => $agent->roleLabel(),
+                    'area' => $agent->area ?? User::AREA_ADMIN,
+                    'area_label' => $agent->areaLabel(),
+                    'available_for_crm' => (bool) $agent->available_for_crm,
+                ])
+                ->values()
+                ->all()
+            : [];
 
         $recentOrders = [];
         if ($activeConversation?->customer) {
@@ -625,6 +667,11 @@ class WhatsAppCrmService
                 'has_credentials' => $waConfig['has_credentials'],
                 'within_business_hours' => $this->settings->isWithinWhatsAppBusinessHours(),
                 'after_hours_enabled' => $hoursConfig['enabled'],
+            ],
+            'crmPermissions' => [
+                'can_reassign' => $canReassign,
+                'can_simulate_inbound' => $viewer->isAdmin() && (bool) $waConfig['is_simulated'],
+                'can_view_all' => $canViewAll,
             ],
             'filters' => [
                 'scope' => $scope,

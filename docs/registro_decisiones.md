@@ -6,6 +6,33 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-29 10:54` — Implementación y Aprobación QA de Bloque Seguridad 2 (`SEG-10`–`SEG-23` + Hardening `nginx.conf`)
+- **Alcance implementado:**
+  - `SEG-10`: `RateLimiter` por folio (`tracking-order:{order_number}`, máx. `5` fallos / `15 min`, se limpia al acertar) en `OrderTrackingController::lookup()`.
+  - `SEG-11`: helpers `isSafePublicUrl()`, `isSafeGoogleMapsEmbedUrl()`, `sanitizePublicUrl()` y `sanitizeGoogleMapsEmbedUrl()` en `CompanySettingService`; validación en `BannerController`, `SaveProductRequest` y `SettingController` (`contact_maps_url`, `contact_maps_embed`, `contact_whatsapp_1/2_url`, `social_*`); sanitización de defensa en profundidad en `home.blade.php`, `catalog/show.blade.php` y `layouts/public.blade.php`.
+  - `SEG-12`: bloqueo de login para `is_active === false` en `LoginRequest::authenticate()`; nuevo middleware `EnsureActiveUser` (alias `active` en `bootstrap/app.php`) aplicado en `/dashboard`, `/admin` y `/profile` (cierra sesión, invalida y responde `403`).
+  - `SEG-13`: eliminada ruta `DELETE /profile` (`routes/web.php`), `ProfileController::destroy()` aborta `403`, retirado `DeleteUserForm.vue` y rediseñado `/profile` en español con `AdminLayout` (Opción A acordada en QA manual: enlace **«Mi Perfil y Contraseña»** en el pie del menú lateral para todos los roles, rol/área en solo lectura, mensajes de validación/flash en español y middleware `active` también en `confirm-password` y `PUT /password`).
+  - `SEG-14`: restricción `->where('categoryId', 'ML[A-Za-z][0-9]+')` en `routes/web.php` y validación regex (`422` sin invocar servicio remoto) en `ProductController::mercadoLibreCategoryAttributes()`.
+  - `SEG-15`: `ProductDimensionsAuditService::escapeCsvCell()` antepone `'` a celdas no numéricas que inician con `=`, `+`, `-`, `@`, `\t` o `\r` en `streamCsvExport()`.
+  - `SEG-16` *(Decisión #2)*: `WhatsAppCrmService` y `WhatsAppCrmController` limitan asesores no-admin a sus chats asignados + sin asignar (listado, stats, detalle, `openForCustomer`, `sendMessage`, `markRead`), asignan chats nuevos al asesor creador, ocultan `agents` a no-admin y exponen `crmPermissions` en `Admin/WhatsApp/Index.vue`. Rutas `admin.crm.simulate-inbound` y `admin.crm.update-assignment` restringidas a `role:admin` (además `simulateInbound` exige `is_simulated === true`).
+  - `SEG-17` *(Decisión #3)*: logotipos restringidos a `JPG/PNG/WEBP` sin `.svg` en `SettingController::uploadLogo()`, `BrandLogoController::store()`/`update()`, `Admin/Settings/Index.vue` y `Admin/BrandLogos/Index.vue`.
+  - `SEG-18`: endurecido `/home/fredy/homelab/apps/jc-autopartes/nginx.conf` (**fuera de `src/.git`**, **`Dockerfile` sin cambios**): `server_tokens off;`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy` base (compatible con Vite, Alpine, Ziggy, Cloudflare Insights, Google Fonts/Maps, YouTube, `pdf.worker` y Mercado Pago) con `always`, y cabeceras repetidas en `location ^~ /storage/` con `Content-Security-Policy "default-src 'none'; sandbox" always;`. **Recordatorio de despliegue:** copiar `nginx.conf` al servidor Docker de producción.
+  - `SEG-19`: actualizado `src/.env.example` (`APP_DEBUG=false`, `SESSION_ENCRYPT=true`, `SESSION_SECURE_COOKIE=true`, `SESSION_SAME_SITE=lax`, `# TRUST_PROXIES=127.0.0.1`, `WHATSAPP_APP_SECRET=`, `WHATSAPP_VERIFY_TOKEN=`) sin tocar `.env` real; checklist operativo de despliegue queda en `auditoria_ciberseguridad.md`.
+  - `SEG-20`: `Password::defaults()` en `AppServiceProvider` (`min(10)->letters()->mixedCase()->numbers()`) aplicado también en `SaveTeamMemberRequest`.
+  - `SEG-21`: eliminados controladores huérfanos `RegisteredUserController.php` y `PlaceholderModuleController.php`.
+  - `SEG-22`: validación `max:100` cuando `type === 'percentage'` en `PromotionController::storeCoupon()`.
+  - `SEG-23`: `MercadoPagoWebhookController` loguea solo `x_signature_present`, `x_request_id` e `ip` (sin dump de headers) y devuelve mensaje genérico ante excepciones; `PaquetexpressShipmentService::downloadLabelPdf()` y `OrderController::downloadPaquetexpressPdf()` sanean el nombre de archivo PDF (`[^A-Za-z0-9._-]`).
+  - **Fix de sesión expirada en Inertia (hallazgo de QA manual `2026-12-29 15:24`):** al expirar la sesión mientras se guardaba con `PUT`, Laravel devolvía `302` hacia `/login` y el navegador reenviaba `PUT /login` (`405`). Se añadió `$exceptions->respond(...)` en `bootstrap/app.php` para que, en peticiones `X-Inertia`, `AuthenticationException` (o `419` sin usuario) responda `Inertia::location(route('login'))` (`409` → `GET /login`), `419` autenticado vuelva atrás con `303` y mensaje flash, y cualquier `302` sobre `PUT`/`PATCH`/`DELETE` se convierta a `303`.
+- **Pruebas y verificaciones:**
+  - Actualizadas `ProfileTest.php`, `PasswordUpdateTest.php`, `PasswordResetTest.php` y `WhatsAppCrmAndRolesTest.php`; creada `SecurityBlockTwoTest.php` (18 tests incluyendo `PUT` expirado en Inertia y estándar).
+  - `npm run build` OK (`vite v7.3.8`, `8.03s`, sin chunk `DeleteUserForm`).
+  - `docker compose up -d --build` OK (con caché).
+  - `curl -sI` verificado en `http://127.0.0.1/` y `https://jc-autopartes.frexal.net/` (`200`, `404` y `/storage/banners/demo-hero.jpg` con `default-src 'none'; sandbox`), todos sin versión de Nginx y con cabeceras de seguridad completas.
+  - PHPUnit completo: **`345 passed (2497 assertions)`** en `19.38s` (`0` fallos, `0` errores, `0` omitidas) + `php artisan optimize` y `queue:restart`.
+- **Estado:** QA técnico y en vivo aprobado (`2026-12-29`); commit y push publicados en `feat/meli-sync-real`.
+
+---
+
 ### `2026-12-28 23:26` — Cierre de 3 Decisiones de Seguridad e Implementación de Bloque Seguridad 1 (`SEG-01`–`SEG-09`)
 - **Decisiones cerradas de la Sección 4 (`auditoria_ciberseguridad.md`):**
   1. **Permisos en `/admin/pedidos` (`SEG-08`, aplicado ahora):** reembolsos MP/efectivo solo `Administrador`; confirmar cobro en efectivo `Administrador` + `Ventas / Mostrador`; emisión/PDF/cancelación/recolección de guías Paquetexpress `Administrador` + `Almacén / Envíos`; rastreo en vivo (`orders.paquetexpress.tracking`) permanece de solo lectura para todos los roles con `module:orders`.

@@ -406,11 +406,13 @@ class PaquetexpressShipmentService implements ShippingLabelProvider
             ];
         }
 
+        $safeTrackingFilename = preg_replace('/[^A-Za-z0-9._-]/', '', $cleanTracking) ?: 'guia';
+
         return [
             'ok' => true,
             'env' => $env,
             'content' => $body,
-            'filename' => "CartaPorte-{$cleanTracking}.pdf",
+            'filename' => "CartaPorte-{$safeTrackingFilename}.pdf",
             'content_type' => 'application/pdf',
         ];
     }

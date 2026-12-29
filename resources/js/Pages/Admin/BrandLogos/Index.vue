@@ -336,11 +336,11 @@ const deleteBrandLogo = async (brandLogo) => {
                             <div class="flex-1">
                                 <input
                                     type="file"
-                                    accept=".png,.jpg,.jpeg,.webp,.svg,image/*"
+                                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
                                     @change="handleLogoChange"
                                     class="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-base file:border file:border-border file:text-xs file:font-bold file:bg-surface file:text-dark hover:file:bg-gray-200 cursor-pointer"
                                 />
-                                <p class="text-[11px] text-gray-500 mt-1">Formatos: PNG, SVG, WEBP o JPG (máx. 2 MB).</p>
+                                <p class="text-[11px] text-gray-500 mt-1">Formatos: PNG, WEBP o JPG (máx. 2 MB).</p>
                             </div>
                         </div>
                         <p v-if="form.errors.logo" class="text-xs text-red-600 mt-1 font-medium">{{ form.errors.logo }}</p>

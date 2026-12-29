@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\HomeBanner;
+use App\Services\CompanySettingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -37,7 +38,17 @@ class BannerController extends Controller
             'subtitle' => ['nullable', 'string', 'max:255'],
             'image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'], // Máximo 5MB
             'button_text' => ['nullable', 'string', 'max:100'],
-            'button_url' => ['nullable', 'string', 'max:255'],
+            'button_url' => [
+                'nullable',
+                'string',
+                'max:255',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, true)) {
+                        $fail('El enlace del botón debe usar https://, http:// o una ruta interna que inicie con /.');
+                    }
+                },
+            ],
             'is_active' => ['boolean'],
         ]);
 
@@ -69,7 +80,17 @@ class BannerController extends Controller
             'subtitle' => ['nullable', 'string', 'max:255'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'button_text' => ['nullable', 'string', 'max:100'],
-            'button_url' => ['nullable', 'string', 'max:255'],
+            'button_url' => [
+                'nullable',
+                'string',
+                'max:255',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, true)) {
+                        $fail('El enlace del botón debe usar https://, http:// o una ruta interna que inicie con /.');
+                    }
+                },
+            ],
             'is_active' => ['boolean'],
         ]);
 

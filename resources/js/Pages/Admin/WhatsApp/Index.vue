@@ -43,6 +43,14 @@ const props = defineProps({
             after_hours_enabled: true,
         }),
     },
+    crmPermissions: {
+        type: Object,
+        default: () => ({
+            can_reassign: false,
+            can_simulate_inbound: false,
+            can_view_all: false,
+        }),
+    },
     filters: {
         type: Object,
         default: () => ({}),
@@ -193,6 +201,7 @@ const statusBadgeClass = (status) => {
                     {{ whatsappStatus.within_business_hours ? 'En horario laboral' : 'Fuera de horario (auto-respuesta)' }}
                 </span>
                 <button
+                    v-if="crmPermissions.can_simulate_inbound"
                     type="button"
                     @click="showSimulateModal = true"
                     class="px-4 py-2 rounded-base bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition-colors"
@@ -234,7 +243,7 @@ const statusBadgeClass = (status) => {
                     <div class="grid grid-cols-3 gap-1 bg-white p-1 rounded-base border border-border text-xs font-bold">
                         <button
                             v-for="tab in [
-                                { key: 'all', label: 'Todas' },
+                                { key: 'all', label: crmPermissions.can_view_all ? 'Todas' : 'Mi bandeja' },
                                 { key: 'mine', label: 'Mías' },
                                 { key: 'unassigned', label: 'Sin asignar' },
                             ]"
@@ -284,7 +293,10 @@ const statusBadgeClass = (status) => {
                 </div>
 
                 <div v-if="conversations.length === 0" class="p-8 text-center text-xs text-gray-500">
-                    No hay conversaciones con estos filtros. Usa <strong>+ Simular mensaje entrante</strong> para iniciar una prueba.
+                    No hay conversaciones con estos filtros.
+                    <template v-if="crmPermissions.can_simulate_inbound">
+                        Usa <strong>+ Simular mensaje entrante</strong> para iniciar una prueba.
+                    </template>
                 </div>
 
                 <ul v-else class="divide-y divide-border max-h-[600px] overflow-y-auto">
@@ -471,6 +483,7 @@ const statusBadgeClass = (status) => {
                                 Asignación y Estado
                             </h3>
                             <button
+                                v-if="crmPermissions.can_reassign"
                                 type="button"
                                 @click="submitAssignment(true)"
                                 class="text-[11px] font-bold text-primary hover:underline"
@@ -479,46 +492,70 @@ const statusBadgeClass = (status) => {
                             </button>
                         </div>
 
-                        <div>
-                            <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Área</label>
-                            <select
-                                v-model="assignmentForm.assigned_area"
-                                class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
-                            >
-                                <option v-for="(label, key) in areas" :key="key" :value="key">{{ label }}</option>
-                            </select>
-                        </div>
+                        <template v-if="crmPermissions.can_reassign">
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Área</label>
+                                <select
+                                    v-model="assignmentForm.assigned_area"
+                                    class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
+                                >
+                                    <option v-for="(label, key) in areas" :key="key" :value="key">{{ label }}</option>
+                                </select>
+                            </div>
 
-                        <div>
-                            <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Asesor responsable</label>
-                            <select
-                                v-model="assignmentForm.assigned_user_id"
-                                class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
-                            >
-                                <option :value="null">Sin asignar</option>
-                                <option v-for="agent in agents" :key="agent.id" :value="agent.id">
-                                    {{ agent.name }} ({{ agent.area_label }})
-                                </option>
-                            </select>
-                        </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Asesor responsable</label>
+                                <select
+                                    v-model="assignmentForm.assigned_user_id"
+                                    class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
+                                >
+                                    <option :value="null">Sin asignar</option>
+                                    <option v-for="agent in agents" :key="agent.id" :value="agent.id">
+                                        {{ agent.name }} ({{ agent.area_label }})
+                                    </option>
+                                </select>
+                            </div>
 
-                        <div>
-                            <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Estado</label>
-                            <select
-                                v-model="assignmentForm.status"
-                                class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
-                            >
-                                <option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option>
-                            </select>
-                        </div>
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Estado</label>
+                                <select
+                                    v-model="assignmentForm.status"
+                                    class="w-full rounded-base border border-border bg-surface px-2.5 py-1.5 text-xs text-dark"
+                                >
+                                    <option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option>
+                                </select>
+                            </div>
 
-                        <button
-                            type="button"
-                            @click="submitAssignment(false)"
-                            class="w-full py-2 rounded-base bg-dark hover:bg-black text-white text-xs font-extrabold transition-colors"
-                        >
-                            Guardar Asignación
-                        </button>
+                            <button
+                                type="button"
+                                @click="submitAssignment(false)"
+                                class="w-full py-2 rounded-base bg-dark hover:bg-black text-white text-xs font-extrabold transition-colors"
+                            >
+                                Guardar Asignación
+                            </button>
+                        </template>
+
+                        <dl v-else class="space-y-2 text-xs">
+                            <div class="flex items-center justify-between">
+                                <dt class="text-gray-500 font-semibold">Área</dt>
+                                <dd class="font-bold text-dark">{{ activeConversation.assigned_area_label }}</dd>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <dt class="text-gray-500 font-semibold">Asesor responsable</dt>
+                                <dd class="font-bold text-dark">{{ activeConversation.assigned_user_name || 'Sin asignar' }}</dd>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <dt class="text-gray-500 font-semibold">Estado</dt>
+                                <dd>
+                                    <span :class="statusBadgeClass(activeConversation.status)" class="px-2 py-0.5 rounded text-[10px] font-bold">
+                                        {{ activeConversation.status_label }}
+                                    </span>
+                                </dd>
+                            </div>
+                            <p class="text-[11px] text-gray-500 pt-1 border-t border-border">
+                                Solo el Administrador puede reasignar conversaciones.
+                            </p>
+                        </dl>
                     </section>
 
                     <!-- Ficha rápida del cliente -->
@@ -569,7 +606,7 @@ const statusBadgeClass = (status) => {
 
         <!-- Modal Simular Mensaje Entrante -->
         <div
-            v-if="showSimulateModal"
+            v-if="showSimulateModal && crmPermissions.can_simulate_inbound"
             class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
         >
             <div class="bg-white rounded-card border border-border shadow-xl w-full max-w-md p-6">

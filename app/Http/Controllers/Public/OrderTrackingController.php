@@ -9,11 +9,16 @@ use App\Services\CompanySettingService;
 use App\Services\Shipping\PaquetexpressTrackingCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Throwable;
 
 class OrderTrackingController extends Controller
 {
+    public const ORDER_MAX_ATTEMPTS = 5;
+
+    public const ORDER_DECAY_SECONDS = 900;
+
     public function __construct(
         private readonly AdminOrderService $adminOrderService,
         private readonly CompanySettingService $settingService,
@@ -53,17 +58,31 @@ class OrderTrackingController extends Controller
 
         $orderNumber = strtoupper(trim($validated['order_number']));
         $verification = trim($validated['verification']);
+        $orderRateKey = 'tracking-order:' . strtolower($orderNumber);
+
+        if (RateLimiter::tooManyAttempts($orderRateKey, self::ORDER_MAX_ATTEMPTS)) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($orderRateKey) / 60));
+
+            return redirect()
+                ->route('public.tracking.index')
+                ->withInput($request->only('order_number'))
+                ->withErrors(['lookup' => "Demasiados intentos fallidos para este folio. Intenta nuevamente en {$minutes} minuto(s)."]);
+        }
 
         $order = Order::query()
             ->where('order_number', $orderNumber)
             ->first();
 
         if ($order === null || ! $this->matchesVerification($order, $verification)) {
+            RateLimiter::hit($orderRateKey, self::ORDER_DECAY_SECONDS);
+
             return redirect()
                 ->route('public.tracking.index')
                 ->withInput($request->only('order_number'))
                 ->withErrors(['lookup' => 'No encontramos un pedido que coincida con ese folio y dato de verificación. Revisa tu folio e inténtalo de nuevo.']);
         }
+
+        RateLimiter::clear($orderRateKey);
 
         return view('public.tracking.index', [
             'trackingOrder' => $this->buildPublicOrderTrackingPayload($order),

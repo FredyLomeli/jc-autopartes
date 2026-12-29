@@ -121,6 +121,32 @@ class ProductDimensionsAuditService
     }
 
     /**
+     * Neutraliza inyección de fórmulas en CSV para hojas de cálculo (Excel / LibreOffice).
+     */
+    public static function escapeCsvCell(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $str = (string) $value;
+        if ($str === '') {
+            return '';
+        }
+
+        if (in_array($str[0], ["\t", "\r"], true)) {
+            return "'" . $str;
+        }
+
+        $trimmed = ltrim($str);
+        if ($trimmed !== '' && ! is_numeric($trimmed) && in_array($trimmed[0], ['=', '+', '-', '@'], true)) {
+            return "'" . $str;
+        }
+
+        return $str;
+    }
+
+    /**
      * Exporta en CSV (UTF-8 con BOM para Excel) los artículos bajo los filtros activos.
      *
      * @param  array<string, mixed>  $filters
@@ -157,7 +183,7 @@ class ProductDimensionsAuditService
             $query->chunk(500, function ($products) use ($handle) {
                 foreach ($products as $product) {
                     $row = $this->formatAuditRow($product);
-                    fputcsv($handle, [
+                    fputcsv($handle, array_map([self::class, 'escapeCsvCell'], [
                         $row['id'],
                         $row['sku'],
                         $row['mercadolibre_id'] ?? '',
@@ -170,7 +196,7 @@ class ProductDimensionsAuditService
                         $row['audit_reason'],
                         $row['dimensions_locked'] ? 'Sí' : 'No',
                         $row['mercadolibre_permalink'] ?? '',
-                    ]);
+                    ]));
                 }
             });
 

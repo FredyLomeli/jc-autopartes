@@ -5,6 +5,7 @@ namespace App\Http\Requests\Admin;
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class SaveTeamMemberRequest extends FormRequest
 {
@@ -35,7 +36,7 @@ class SaveTeamMemberRequest extends FormRequest
             'area' => ['required', 'string', Rule::in(array_keys(User::areaOptions()))],
             'is_active' => ['required', 'boolean'],
             'available_for_crm' => ['required', 'boolean'],
-            'password' => [$isCreating ? 'required' : 'nullable', 'string', 'min:8', 'max:100'],
+            'password' => [$isCreating ? 'required' : 'nullable', 'string', Password::defaults(), 'max:100'],
         ];
     }
 
@@ -48,8 +49,8 @@ class SaveTeamMemberRequest extends FormRequest
             'name.required' => 'Ingresa el nombre del integrante.',
             'email.required' => 'Ingresa el correo electrónico.',
             'email.unique' => 'Ya existe otro usuario registrado con este correo.',
-            'password.required' => 'Define una contraseña inicial de al menos 8 caracteres.',
-            'password.min' => 'La contraseña debe tener al menos 8 caracteres.',
+            'password.required' => 'Define una contraseña inicial de al menos 10 caracteres con mayúsculas, minúsculas y números.',
+            'password.min' => 'La contraseña debe tener al menos 10 caracteres.',
         ];
     }
 }

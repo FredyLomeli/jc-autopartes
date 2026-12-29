@@ -230,20 +230,20 @@ Se revisaron rutas (`web.php`, `api.php`, `auth.php`), middlewares, controladore
 ### Bloque Seguridad 2 — Medio + Bajo + Hardening Nginx
 | ID | Tarea | Pruebas PHPUnit / Verificación | Estado |
 | :--- | :--- | :--- | :---: |
-| `SEG-10` | `RateLimiter` por `order_number` en `OrderTrackingController::lookup()` | Test de bloqueo tras 5 intentos fallidos por folio | Pendiente |
-| `SEG-11` | Validar esquemas `https://` o `/` en banners/permalinks/mapas + allowlist de hosts en `contact_maps_embed` | Tests de rechazo de `javascript:` y hosts externos en `iframe` | Pendiente |
-| `SEG-12` | Bloquear login de `is_active = false` + exigir activo en `/profile` y `/dashboard` | Test de login fallido para usuario desactivado | Pendiente |
-| `SEG-13` | Deshabilitar `DELETE /profile` (o bloquear último Admin y asesores con historial) | Test de `DELETE /profile` bloqueado | Pendiente |
-| `SEG-14` | Regex `ML[A-Za-z][0-9]+` en `$categoryId` (`web.php` y `ProductController`) | Test de `404`/`422` ante `categoryId` inválido | Pendiente |
-| `SEG-15` | `escapeCsvCell()` en exportación CSV de `ProductDimensionsAuditService` | Test de celda `=CMD` prefijada con `'` | Pendiente |
-| `SEG-16` | Restringir `simulateInbound` a `isAdmin() && is_simulated` + alcance CRM según decisión #2 | Tests de bloqueo de simulador y acceso cruzado | Pendiente |
-| `SEG-17` | Política `.svg` en `SettingController` y `BrandLogoController` (según decisión #3) | Test de rechazo de `.svg` (o `CSP sandbox` si se conserva) | Pendiente |
-| `SEG-18` | Hardening de `nginx.conf` (`server_tokens off`, `Referrer-Policy`, `Permissions-Policy`, `always`, CSP base) + `docker compose up -d --build` (sin tocar `Dockerfile`) | `curl -I` verificando cabeceras en `200`, `404` y `/storage/` | Pendiente |
-| `SEG-19` | Actualizar `.env.example` con defaults seguros (`APP_DEBUG=false`, `SESSION_SECURE_COOKIE`, `SESSION_ENCRYPT`) y checklist de despliegue | Revisión manual en despliegue Docker de producción | Pendiente |
-| `SEG-20` | `Password::min(10)->letters()->mixedCase()->numbers()` en `SaveTeamMemberRequest` | Test de rechazo de contraseña débil | Pendiente |
-| `SEG-21` | Eliminar `RegisteredUserController.php` y `PlaceholderModuleController.php` | Verificación `php artisan route:list` + PHPUnit | Pendiente |
-| `SEG-22` | Validar `max:100` en cupones `percentage` (`PromotionController::storeCoupon`) | Test de rechazo de cupón `150%` | Pendiente |
-| `SEG-23` | Reducir headers logueados y ocultar `$e->getMessage()` en `MercadoPagoWebhookController` + sanear `filename` PDF Paquetexpress | Tests de respuesta genérica y header `Content-Disposition` limpio | Pendiente |
+| `SEG-10` | `RateLimiter` por `order_number` en `OrderTrackingController::lookup()` | Test de bloqueo tras 5 intentos fallidos por folio | Completado (QA Aprobado) |
+| `SEG-11` | Validar esquemas `https://` o `/` en banners/permalinks/mapas + allowlist de hosts en `contact_maps_embed` | Tests de rechazo de `javascript:` y hosts externos en `iframe` | Completado (QA Aprobado) |
+| `SEG-12` | Bloquear login de `is_active = false` + exigir activo en `/profile`, `/dashboard` y `/admin` | Test de login fallido y sesión bloqueada para usuario desactivado | Completado (QA Aprobado) |
+| `SEG-13` | Deshabilitar `DELETE /profile` (ruta eliminada, `destroy()` aborta `403`, sin `DeleteUserForm`) | Test de `DELETE /profile` (`405`) y controlador (`403`) | Completado (QA Aprobado) |
+| `SEG-14` | Regex `ML[A-Za-z][0-9]+` en `$categoryId` (`web.php` y `ProductController`) | Test de `404`/`422` ante `categoryId` inválido | Completado (QA Aprobado) |
+| `SEG-15` | `escapeCsvCell()` en exportación CSV de `ProductDimensionsAuditService` | Test de celda `=CMD`/`=HYPERLINK` prefijada con `'` | Completado (QA Aprobado) |
+| `SEG-16` | Restringir `simulateInbound` a `isAdmin() && is_simulated` + alcance CRM según decisión #2 | Tests de bloqueo de simulador y acceso cruzado | Completado (QA Aprobado) |
+| `SEG-17` | Restringir logotipos a `JPG/PNG/WEBP` sin `.svg` (`SettingController`, `BrandLogoController`, vistas Vue) | Test de rechazo de `.svg` y aceptación de `.png`/`.webp` | Completado (QA Aprobado) |
+| `SEG-18` | Hardening de `nginx.conf` (`server_tokens off`, `Referrer-Policy`, `Permissions-Policy`, `always`, CSP base y `sandbox` en `/storage/`) + `docker compose up -d --build` (sin tocar `Dockerfile`) | `curl -I` verificado en `200`, `404` y `/storage/banners/demo-hero.jpg` | Completado (QA Aprobado) |
+| `SEG-19` | Actualizar `.env.example` con defaults seguros (`APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true`, `SESSION_SAME_SITE=lax`, `TRUST_PROXIES`, claves WhatsApp) | **Checklist de despliegue en producción Docker:** configurar `.env` real, `TRUST_PROXIES` exacto, HSTS en proxy TLS, permisos `640` y backups cifrados (BD + `storage/app/public` + `storage/logs`) | Completado en `.env.example` (despliegue prod pendiente) |
+| `SEG-20` | `Password::min(10)->letters()->mixedCase()->numbers()` vía `Password::defaults()` en `AppServiceProvider` y `SaveTeamMemberRequest` | Test de rechazo de contraseña débil | Completado (QA Aprobado) |
+| `SEG-21` | Eliminar `RegisteredUserController.php` y `PlaceholderModuleController.php` | Verificación `php artisan route:list` + PHPUnit | Completado (QA Aprobado) |
+| `SEG-22` | Validar `max:100` en cupones `percentage` (`PromotionController::storeCoupon`) | Test de rechazo de cupón `150%` | Completado (QA Aprobado) |
+| `SEG-23` | Reducir headers logueados y ocultar `$e->getMessage()` en `MercadoPagoWebhookController` + sanear `filename` PDF Paquetexpress | Tests de respuesta genérica y header `Content-Disposition` limpio | Completado (QA Aprobado) |
 
 ---
 

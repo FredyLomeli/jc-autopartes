@@ -49,12 +49,13 @@ class BrandLogoController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'filter_brand' => ['nullable', 'string', 'max:80'],
-            'logo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
+            'logo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'is_active' => ['boolean'],
         ], [
             'name.required' => 'Ingresa el nombre visible de la marca.',
             'logo.required' => 'Selecciona la imagen del logotipo.',
-            'logo.mimes' => 'El logotipo debe ser PNG, JPG, WEBP o SVG.',
+            'logo.image' => 'El logotipo debe ser una imagen válida (PNG, JPG o WEBP).',
+            'logo.mimes' => 'El logotipo debe ser PNG, JPG o WEBP.',
             'logo.max' => 'El archivo del logotipo no debe superar los 2 MB.',
         ]);
 
@@ -79,11 +80,12 @@ class BrandLogoController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'filter_brand' => ['nullable', 'string', 'max:80'],
-            'logo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'is_active' => ['boolean'],
         ], [
             'name.required' => 'Ingresa el nombre visible de la marca.',
-            'logo.mimes' => 'El logotipo debe ser PNG, JPG, WEBP o SVG.',
+            'logo.image' => 'El logotipo debe ser una imagen válida (PNG, JPG o WEBP).',
+            'logo.mimes' => 'El logotipo debe ser PNG, JPG o WEBP.',
             'logo.max' => 'El archivo del logotipo no debe superar los 2 MB.',
         ]);
 

@@ -285,7 +285,7 @@
                     <svg class="w-6 h-6 text-whatsapp" fill="currentColor" viewBox="0 0 24 24">
                         <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824z"/>
                     </svg>
-                    <a href="{{ $companySettings['contact_whatsapp_1_url'] ?? 'https://wa.me/3781455737' }}" target="_blank" rel="noopener noreferrer">
+                    <a href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['contact_whatsapp_1_url'] ?? null, false, 'https://wa.me/3781455737') }}" target="_blank" rel="noopener noreferrer">
                         {{ $companySettings['contact_whatsapp_1'] ?? '378 145 5737' }}
                     </a>
                 </div>
@@ -296,7 +296,7 @@
                 <!-- Columna Izquierda: Mapa de Google Maps de Tepatitlán -->
                 <div class="lg:col-span-7 rounded-xl overflow-hidden shadow-lg border border-white/10 h-72 sm:h-80 w-full relative">
                     <iframe
-                        src="{{ $companySettings['contact_maps_embed'] ?? 'https://maps.google.com/maps?q=Bertha%20Padilla%20Gutierrez%20%232020,%20Los%20Adobes,%20Tepatitlan,%20Jalisco&t=&z=15&ie=UTF8&iwloc=&output=embed' }}"
+                        src="{{ \App\Services\CompanySettingService::sanitizeGoogleMapsEmbedUrl($companySettings['contact_maps_embed'] ?? null, 'https://maps.google.com/maps?q=Bertha%20Padilla%20Gutierrez%20%232020,%20Los%20Adobes,%20Tepatitlan,%20Jalisco&t=&z=15&ie=UTF8&iwloc=&output=embed') }}"
                         width="100%"
                         height="100%"
                         style="border:0;"
@@ -335,7 +335,7 @@
                         </div>
                         <div>
                             <span class="block text-xs uppercase font-bold text-gray-400">Dirección Matriz Tepatitlán</span>
-                            <a href="{{ $companySettings['contact_maps_url'] ?? 'https://maps.app.goo.gl/HpyvbhFdg5vkYB167' }}" target="_blank" rel="noopener noreferrer" class="text-white hover:text-primary transition font-medium leading-snug">
+                            <a href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['contact_maps_url'] ?? null, false, 'https://maps.app.goo.gl/HpyvbhFdg5vkYB167') }}" target="_blank" rel="noopener noreferrer" class="text-white hover:text-primary transition font-medium leading-snug">
                                 {{ $companySettings['contact_address'] ?? 'Bertha Padilla Gutierrez #2020' }}, {{ $companySettings['contact_colony'] ?? 'Col. Los Adobes' }}, C.P. {{ $companySettings['contact_zip'] ?? '47656' }}, {{ $companySettings['contact_city'] ?? 'Tepatitlán de Morelos, Jalisco' }}.
                             </a>
                         </div>
@@ -363,7 +363,7 @@
                         <div class="flex items-center gap-3">
                             <!-- Tienda Mercado Libre Oficial -->
                             <a
-                                href="{{ $companySettings['social_mercadolibre'] ?? 'https://listado.mercadolibre.com.mx/_CustId_546980216' }}"
+                                href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['social_mercadolibre'] ?? null, false, 'https://listado.mercadolibre.com.mx/_CustId_546980216') }}"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="Tienda Oficial Mercado Libre"
@@ -374,7 +374,7 @@
 
                             <!-- Facebook -->
                             <a
-                                href="{{ $companySettings['social_facebook'] ?? 'https://facebook.com/jcautopartestepa' }}"
+                                href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['social_facebook'] ?? null, false, 'https://facebook.com/jcautopartestepa') }}"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="Facebook Oficial"
@@ -387,7 +387,7 @@
 
                             <!-- Instagram -->
                             <a
-                                href="{{ $companySettings['social_instagram'] ?? 'https://instagram.com/jcautopartesmx' }}"
+                                href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['social_instagram'] ?? null, false, 'https://instagram.com/jcautopartesmx') }}"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="Instagram Oficial"
@@ -445,7 +445,7 @@
 
             <!-- Línea 1 -->
             <a
-                href="{{ $companySettings['contact_whatsapp_1_url'] ?? 'https://wa.me/3781455737' }}"
+                href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['contact_whatsapp_1_url'] ?? null, false, 'https://wa.me/3781455737') }}"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="flex items-center gap-3 p-2.5 rounded-xl hover:bg-emerald-50 transition border border-gray-100 hover:border-emerald-300 group"
@@ -461,7 +461,7 @@
 
             <!-- Línea 2 -->
             <a
-                href="{{ $companySettings['contact_whatsapp_2_url'] ?? 'https://wa.me/3782724234' }}"
+                href="{{ \App\Services\CompanySettingService::sanitizePublicUrl($companySettings['contact_whatsapp_2_url'] ?? null, false, 'https://wa.me/3782724234') }}"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="flex items-center gap-3 p-2.5 rounded-xl hover:bg-emerald-50 transition border border-gray-100 hover:border-emerald-300 group"

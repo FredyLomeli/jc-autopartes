@@ -65,13 +65,13 @@ Route::get('/sitemap.xml', [SitemapController::class, 'index'])->name('sitemap')
 
 // Redirección de compatibilidad /dashboard -> /admin
 Route::get('/dashboard', fn () => redirect()->route('admin.dashboard'))
-    ->middleware(['auth'])
+    ->middleware(['auth', 'active'])
     ->name('dashboard');
 
 // Administración (/admin — Vue 3 + Inertia + Vite, protegido por sesión autenticada)
 Route::prefix('admin')
     ->name('admin.')
-    ->middleware(['auth'])
+    ->middleware(['auth', 'active'])
     ->group(function () {
         Route::get('/', [DashboardController::class, 'index'])
             ->middleware('module:dashboard')
@@ -85,7 +85,9 @@ Route::prefix('admin')
             Route::patch('/articulos/{product}/dimensiones', [ProductDimensionsAuditController::class, 'update'])->name('products.dimensions.update');
             Route::get('/articulos/crear', [ProductController::class, 'create'])->name('products.create');
             Route::get('/articulos/ml/categorias-sugeridas', [ProductController::class, 'suggestMercadoLibreCategories'])->name('products.ml-categories');
-            Route::get('/articulos/ml/categorias/{categoryId}/atributos', [ProductController::class, 'mercadoLibreCategoryAttributes'])->name('products.ml-category-attributes');
+            Route::get('/articulos/ml/categorias/{categoryId}/atributos', [ProductController::class, 'mercadoLibreCategoryAttributes'])
+                ->where('categoryId', 'ML[A-Za-z][0-9]+')
+                ->name('products.ml-category-attributes');
             Route::post('/articulos', [ProductController::class, 'store'])->name('products.store');
             Route::post('/articulos/sincronizar-meli', [ProductController::class, 'syncFromMercadoLibre'])->name('products.sync-meli');
             Route::post('/articulos/{product}/sincronizar-ml', [ProductController::class, 'pushToMercadoLibre'])->name('products.push-meli');
@@ -186,9 +188,13 @@ Route::prefix('admin')
         Route::prefix('crm')->name('crm.')->middleware('module:crm')->group(function () {
             Route::get('/', [WhatsAppCrmController::class, 'index'])->name('index');
             Route::post('/clientes/{customer}/abrir', [WhatsAppCrmController::class, 'openForCustomer'])->name('open-customer');
-            Route::post('/simular-entrante', [WhatsAppCrmController::class, 'simulateInbound'])->name('simulate-inbound');
+            Route::post('/simular-entrante', [WhatsAppCrmController::class, 'simulateInbound'])
+                ->middleware('role:admin')
+                ->name('simulate-inbound');
             Route::post('/conversaciones/{conversation}/mensajes', [WhatsAppCrmController::class, 'sendMessage'])->name('send-message');
-            Route::patch('/conversaciones/{conversation}/asignacion', [WhatsAppCrmController::class, 'updateAssignment'])->name('update-assignment');
+            Route::patch('/conversaciones/{conversation}/asignacion', [WhatsAppCrmController::class, 'updateAssignment'])
+                ->middleware('role:admin')
+                ->name('update-assignment');
             Route::post('/conversaciones/{conversation}/leer', [WhatsAppCrmController::class, 'markRead'])->name('mark-read');
         });
 
@@ -217,10 +223,9 @@ Route::prefix('admin')
         });
     });
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 });
 
 require __DIR__.'/auth.php';

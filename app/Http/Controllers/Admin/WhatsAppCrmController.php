@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
+use App\Services\CompanySettingService;
 use App\Services\WhatsApp\WhatsAppCrmService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,11 @@ class WhatsAppCrmController extends Controller
         if ($request->filled('conversation')) {
             $conv = WhatsAppConversation::query()->find((int) $request->input('conversation'));
             if ($conv) {
+                abort_unless(
+                    $this->crmService->canUserViewConversation($request->user(), $conv),
+                    403,
+                    'No tienes permiso para ver esta conversación.'
+                );
                 $this->crmService->markAsRead($conv);
             }
         }
@@ -39,6 +45,15 @@ class WhatsAppCrmController extends Controller
 
     public function openForCustomer(Request $request, Customer $customer): RedirectResponse
     {
+        $existing = $this->crmService->findConversationForCustomer($customer);
+        if ($existing) {
+            abort_unless(
+                $this->crmService->canUserViewConversation($request->user(), $existing),
+                403,
+                'No tienes permiso para abrir la conversación de este cliente.'
+            );
+        }
+
         try {
             $conversation = $this->crmService->openOrCreateConversationForCustomer(
                 $customer,
@@ -53,8 +68,14 @@ class WhatsAppCrmController extends Controller
         }
     }
 
-    public function simulateInbound(Request $request): RedirectResponse
+    public function simulateInbound(Request $request, CompanySettingService $settings): RedirectResponse
     {
+        abort_unless(
+            (bool) $request->user()?->isAdmin() && (bool) $settings->getWhatsAppConfig()['is_simulated'],
+            403,
+            'La simulación de mensajes entrantes solo está disponible para el Administrador en modo simulado.'
+        );
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:32'],
             'sender_name' => ['nullable', 'string', 'max:140'],
@@ -85,6 +106,12 @@ class WhatsAppCrmController extends Controller
 
     public function sendMessage(Request $request, WhatsAppConversation $conversation): RedirectResponse
     {
+        abort_unless(
+            $this->crmService->canUserViewConversation($request->user(), $conversation),
+            403,
+            'No tienes permiso para responder en esta conversación.'
+        );
+
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000'],
             'message_type' => ['required', 'string', Rule::in([
@@ -118,6 +145,12 @@ class WhatsAppCrmController extends Controller
 
     public function updateAssignment(Request $request, WhatsAppConversation $conversation): RedirectResponse
     {
+        abort_unless(
+            $this->crmService->canUserReassignConversations($request->user()),
+            403,
+            'Solo el Administrador puede reasignar conversaciones.'
+        );
+
         $validated = $request->validate([
             'assigned_user_id' => ['nullable', 'integer', 'exists:users,id'],
             'assigned_area' => ['nullable', 'string', Rule::in(array_keys(User::areaOptions()))],
@@ -155,8 +188,14 @@ class WhatsAppCrmController extends Controller
             ->with('success', 'Asignación y estado de la conversación actualizados.');
     }
 
-    public function markRead(WhatsAppConversation $conversation): RedirectResponse
+    public function markRead(Request $request, WhatsAppConversation $conversation): RedirectResponse
     {
+        abort_unless(
+            $this->crmService->canUserViewConversation($request->user(), $conversation),
+            403,
+            'No tienes permiso para acceder a esta conversación.'
+        );
+
         $this->crmService->markAsRead($conversation);
 
         return redirect()->route('admin.crm.index', ['conversation' => $conversation->id]);

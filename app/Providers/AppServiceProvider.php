@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -52,6 +53,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureTrustProxies();
+
+        Password::defaults(static fn () => Password::min(10)->letters()->mixedCase()->numbers());
 
         RateLimiter::for('mercadolibre-push', static fn () => Limit::perMinute(25));
 

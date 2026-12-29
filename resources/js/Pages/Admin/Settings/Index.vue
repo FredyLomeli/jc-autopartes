@@ -906,7 +906,7 @@ const runPaquetexpressRadTest = async () => {
                             id="company-logo-input"
                             ref="logoInputRef"
                             type="file"
-                            accept="image/jpeg,image/png,image/webp,image/svg+xml,.jpg,.jpeg,.png,.webp,.svg"
+                            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                             @change="onLogoSelected"
                             class="block w-full text-xs text-gray-700 file:mr-3 file:py-2 file:px-4 file:rounded-base file:border-0 file:text-xs file:font-bold file:bg-gray-100 file:text-dark hover:file:bg-gray-200 border border-gray-300 rounded-base bg-white"
                             required

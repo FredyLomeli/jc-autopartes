@@ -361,11 +361,12 @@
                                 <dt class="text-gray-600">Rango de Años</dt>
                                 <dd class="font-semibold text-dark">{{ $product->year_start }} al {{ $product->year_end }}</dd>
                             </div>
-                            @if($product->mercadolibre_permalink)
+                            @php($safeMlPermalink = \App\Services\CompanySettingService::sanitizePublicUrl($product->mercadolibre_permalink, false))
+                            @if($safeMlPermalink)
                                 <div class="py-2 flex justify-between items-center">
                                     <dt class="text-gray-600">Mercado Libre</dt>
                                     <dd>
-                                        <a href="{{ $product->mercadolibre_permalink }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs font-bold text-yellow-900 bg-yellow-100 hover:bg-yellow-200 border border-yellow-300 px-2 py-0.5 rounded transition-colors">
+                                        <a href="{{ $safeMlPermalink }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs font-bold text-yellow-900 bg-yellow-100 hover:bg-yellow-200 border border-yellow-300 px-2 py-0.5 rounded transition-colors">
                                             <span>Ver publicación en Mercado Libre</span>
                                             <span>↗</span>
                                         </a>

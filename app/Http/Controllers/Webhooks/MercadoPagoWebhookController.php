@@ -30,7 +30,8 @@ class MercadoPagoWebhookController extends Controller
         // 1. Verificación criptográfica de firma (HMAC-SHA256)
         if (! $this->paymentGateway->verifyWebhookSignature($headers, $rawBody, $request->query())) {
             Log::warning('Webhook Mercado Pago rechazado: firma HMAC inválida', [
-                'headers' => $headers,
+                'x_signature_present' => $request->headers->has('x-signature'),
+                'x_request_id' => $request->header('x-request-id'),
                 'ip' => $request->ip(),
             ]);
 
@@ -106,7 +107,7 @@ class MercadoPagoWebhookController extends Controller
             // Respondemos 200 para evitar que Mercado Pago reintente en bucle si es un error interno no recuperable
             return response()->json([
                 'status' => 'error_handled',
-                'message' => $e->getMessage(),
+                'message' => 'Error interno al procesar la notificación.',
             ], 200);
         }
 

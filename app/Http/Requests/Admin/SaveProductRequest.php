@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Models\Product;
 use App\Services\AdminProductService;
+use App\Services\CompanySettingService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -36,7 +37,17 @@ class SaveProductRequest extends FormRequest
                 'max:40',
                 Rule::unique('products', 'mercadolibre_id')->ignore($productId),
             ],
-            'mercadolibre_permalink' => ['nullable', 'string', 'max:500'],
+            'mercadolibre_permalink' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de Mercado Libre debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
             'mercadolibre_category_id' => ['nullable', 'string', 'max:40', 'regex:/^ML[A-Z]\d+$/i'],
             'mercadolibre_listing_type' => ['nullable', 'string', Rule::in(['gold_special', 'gold_pro'])],
             'mercadolibre_publish_attributes' => ['nullable', 'array'],

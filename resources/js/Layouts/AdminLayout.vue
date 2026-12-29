@@ -259,6 +259,19 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                 </div>
 
                 <Link
+                    :href="route('profile.edit')"
+                    :class="page.url.split('?')[0].startsWith('/profile')
+                        ? 'bg-primary text-white shadow-sm'
+                        : 'bg-white/10 hover:bg-white/15 text-white'"
+                    class="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-base text-xs font-bold transition-colors"
+                >
+                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                    <span>Mi Perfil y Contraseña</span>
+                </Link>
+
+                <Link
                     :href="route('logout')"
                     method="post"
                     as="button"

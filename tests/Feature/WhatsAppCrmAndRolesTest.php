@@ -242,6 +242,11 @@ class WhatsAppCrmAndRolesTest extends TestCase
 
     public function test_member_dashboard_hides_global_financial_totals_and_shows_personal_kpis(): void
     {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'area' => User::AREA_ADMIN,
+        ]);
+
         $sales = User::factory()->create([
             'name' => 'Asesor Mostrador',
             'role' => User::ROLE_SALES,
@@ -249,7 +254,7 @@ class WhatsAppCrmAndRolesTest extends TestCase
             'available_for_crm' => true,
         ]);
 
-        $this->actingAs($sales)
+        $this->actingAs($admin)
             ->post(route('admin.crm.simulate-inbound'), [
                 'phone' => '3311223344',
                 'sender_name' => 'Cliente Mostrador',
@@ -301,11 +306,6 @@ class WhatsAppCrmAndRolesTest extends TestCase
                 ->where('memberDashboard.kpis.0.label', 'Pedidos por Empacar')
                 ->where('memberDashboard.kpis.2.label', 'Mis Chats Activos')
             );
-
-        $admin = User::factory()->create([
-            'role' => User::ROLE_ADMIN,
-            'area' => User::AREA_ADMIN,
-        ]);
 
         $this->actingAs($admin)
             ->get(route('admin.dashboard'))

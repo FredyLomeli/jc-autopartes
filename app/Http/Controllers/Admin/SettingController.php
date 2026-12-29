@@ -188,6 +188,83 @@ class SettingController extends Controller
                     }
                 },
             ],
+            'settings.contact_maps_url' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de Google Maps debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
+            'settings.contact_maps_embed' => [
+                'nullable',
+                'string',
+                'max:1000',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafeGoogleMapsEmbedUrl($clean)) {
+                        $fail('La URL de mapa embebido debe pertenecer a Google Maps sobre HTTPS (ej. https://www.google.com/maps/embed?...).');
+                    }
+                },
+            ],
+            'settings.contact_whatsapp_1_url' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de WhatsApp Línea 1 debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
+            'settings.contact_whatsapp_2_url' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de WhatsApp Línea 2 debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
+            'settings.social_mercadolibre' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de Mercado Libre debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
+            'settings.social_facebook' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de Facebook debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
+            'settings.social_instagram' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $clean = trim((string) $value);
+                    if ($clean !== '' && ! CompanySettingService::isSafePublicUrl($clean, false)) {
+                        $fail('El enlace de Instagram debe iniciar con https:// o http://.');
+                    }
+                },
+            ],
             'settings.' . CompanySettingService::KEY_WHATSAPP_MODE => ['nullable', 'in:simulated,meta_cloud'],
             'settings.' . CompanySettingService::KEY_WHATSAPP_PHONE_NUMBER_ID => ['nullable', 'string', 'max:80'],
             'settings.' . CompanySettingService::KEY_WHATSAPP_WABA_ID => ['nullable', 'string', 'max:80'],
@@ -507,10 +584,11 @@ class SettingController extends Controller
             'logo',
             self::LOGO_KEY,
             'brand',
-            ['required', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:4096'],
+            ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
             [
                 'logo.required' => 'Selecciona un archivo de imagen para el logotipo.',
-                'logo.mimes' => 'El logotipo debe estar en formato JPG, PNG, WEBP o SVG.',
+                'logo.image' => 'El logotipo debe ser una imagen válida (JPG, PNG o WEBP).',
+                'logo.mimes' => 'El logotipo debe estar en formato JPG, PNG o WEBP.',
                 'logo.max' => 'El logotipo no debe superar los 4 MB.',
             ],
             'Logotipo oficial de la empresa',

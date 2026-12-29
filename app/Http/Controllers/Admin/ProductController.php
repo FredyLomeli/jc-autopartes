@@ -128,12 +128,21 @@ class ProductController extends Controller
 
     public function mercadoLibreCategoryAttributes(string $categoryId, MercadoLibrePublishMetadataService $metadataService): JsonResponse
     {
+        $normalizedCategoryId = strtoupper(trim($categoryId));
+        if (! preg_match('/^ML[A-Z]\d+$/', $normalizedCategoryId)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'El identificador de categoría de Mercado Libre no tiene un formato válido.',
+                'attributes' => [],
+            ], 422);
+        }
+
         try {
-            $attributes = $metadataService->getRequiredAttributes($categoryId);
+            $attributes = $metadataService->getRequiredAttributes($normalizedCategoryId);
 
             return response()->json([
                 'ok' => true,
-                'category_id' => strtoupper(trim($categoryId)),
+                'category_id' => $normalizedCategoryId,
                 'attributes' => $attributes,
             ]);
         } catch (\Throwable $e) {

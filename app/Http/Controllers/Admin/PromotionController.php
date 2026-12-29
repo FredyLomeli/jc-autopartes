@@ -130,12 +130,19 @@ class PromotionController extends Controller
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'unique:coupons,code'],
             'type' => ['required', 'in:percentage,fixed'],
-            'value' => ['required', 'numeric', 'min:1'],
+            'value' => array_values(array_filter([
+                'required',
+                'numeric',
+                'min:1',
+                $request->input('type') === 'percentage' ? 'max:100' : null,
+            ])),
             'min_order_amount' => ['nullable', 'numeric', 'min:0'],
             'usage_limit' => ['nullable', 'integer', 'min:1'],
             'expires_at' => ['nullable', 'date'],
             'is_active' => ['boolean'],
             'is_public' => ['boolean'],
+        ], [
+            'value.max' => 'Un cupón de porcentaje no puede superar el 100%.',
         ]);
 
         Coupon::create([
