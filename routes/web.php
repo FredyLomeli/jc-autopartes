@@ -36,14 +36,14 @@ Route::get('/refacciones/{slug}', [CatalogController::class, 'show'])->name('cat
 Route::get('/carrito', [CartController::class, 'index'])->name('cart.index');
 Route::post('/carrito/agregar', [CartController::class, 'add'])->name('cart.add');
 Route::delete('/carrito', [CartController::class, 'clear'])->name('cart.clear');
-Route::post('/carrito/cupon', [CartController::class, 'applyCoupon'])->name('cart.coupon.apply');
+Route::post('/carrito/cupon', [CartController::class, 'applyCoupon'])->middleware('throttle:10,1,cart-coupon')->name('cart.coupon.apply');
 Route::delete('/carrito/cupon', [CartController::class, 'removeCoupon'])->name('cart.coupon.remove');
 Route::patch('/carrito/{product}', [CartController::class, 'update'])->whereNumber('product')->name('cart.update');
 Route::delete('/carrito/{product}', [CartController::class, 'remove'])->whereNumber('product')->name('cart.remove');
 
 Route::get('/checkout', [CheckoutController::class, 'index'])->name('checkout.index');
-Route::post('/checkout/cotizar-envio', [CheckoutController::class, 'quoteShipping'])->name('checkout.quote-shipping');
-Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+Route::post('/checkout/cotizar-envio', [CheckoutController::class, 'quoteShipping'])->middleware('throttle:15,1,checkout-quote')->name('checkout.quote-shipping');
+Route::post('/checkout', [CheckoutController::class, 'store'])->middleware('throttle:5,1,checkout-store')->name('checkout.store');
 Route::get('/checkout/exito', [CheckoutController::class, 'success'])->name('checkout.success');
 Route::get('/checkout/fallo', [CheckoutController::class, 'failure'])->name('checkout.failure');
 Route::get('/checkout/pendiente', [CheckoutController::class, 'pending'])->name('checkout.pending');
@@ -147,12 +147,24 @@ Route::prefix('admin')
             Route::get('/pedidos', [OrderController::class, 'index'])->name('orders.index');
             Route::get('/pedidos/{order}', [OrderController::class, 'show'])->name('orders.show');
             Route::patch('/pedidos/{order}/status', [OrderController::class, 'updateStatus'])->name('orders.update-status');
-            Route::post('/pedidos/{order}/confirmar-efectivo', [OrderController::class, 'confirmCashPayment'])->name('orders.confirm-cash-payment');
-            Route::post('/pedidos/{order}/reembolsar', [OrderController::class, 'refund'])->name('orders.refund');
-            Route::post('/pedidos/{order}/paquetexpress/guia', [OrderController::class, 'generatePaquetexpressGuide'])->name('orders.paquetexpress.create');
-            Route::get('/pedidos/{order}/paquetexpress/pdf', [OrderController::class, 'downloadPaquetexpressPdf'])->name('orders.paquetexpress.pdf');
-            Route::post('/pedidos/{order}/paquetexpress/cancelar', [OrderController::class, 'cancelPaquetexpressGuide'])->name('orders.paquetexpress.cancel');
-            Route::post('/pedidos/{order}/paquetexpress/recoleccion', [OrderController::class, 'schedulePaquetexpressPickup'])->name('orders.paquetexpress.pickup');
+            Route::post('/pedidos/{order}/confirmar-efectivo', [OrderController::class, 'confirmCashPayment'])
+                ->middleware('role:admin,sales')
+                ->name('orders.confirm-cash-payment');
+            Route::post('/pedidos/{order}/reembolsar', [OrderController::class, 'refund'])
+                ->middleware('role:admin')
+                ->name('orders.refund');
+            Route::post('/pedidos/{order}/paquetexpress/guia', [OrderController::class, 'generatePaquetexpressGuide'])
+                ->middleware('role:admin,warehouse')
+                ->name('orders.paquetexpress.create');
+            Route::get('/pedidos/{order}/paquetexpress/pdf', [OrderController::class, 'downloadPaquetexpressPdf'])
+                ->middleware('role:admin,warehouse')
+                ->name('orders.paquetexpress.pdf');
+            Route::post('/pedidos/{order}/paquetexpress/cancelar', [OrderController::class, 'cancelPaquetexpressGuide'])
+                ->middleware('role:admin,warehouse')
+                ->name('orders.paquetexpress.cancel');
+            Route::post('/pedidos/{order}/paquetexpress/recoleccion', [OrderController::class, 'schedulePaquetexpressPickup'])
+                ->middleware('role:admin,warehouse')
+                ->name('orders.paquetexpress.pickup');
             Route::post('/pedidos/{order}/paquetexpress/rastreo', [OrderController::class, 'refreshPaquetexpressTracking'])->name('orders.paquetexpress.tracking');
         });
 

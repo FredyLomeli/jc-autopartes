@@ -262,6 +262,8 @@ class MercadoPagoOAuthAndMsiTest extends TestCase
                 'status' => 'processed',
                 'status_detail' => 'accredited',
                 'external_reference' => 'JC-2026-00777',
+                'total_paid_amount' => '1900.00',
+                'currency' => 'MXN',
                 'transactions' => [
                     'payments' => [
                         [
@@ -280,7 +282,7 @@ class MercadoPagoOAuthAndMsiTest extends TestCase
 
         $secret = 'test_wh_secret_orders';
         config()->set('mercadopago.webhook_secret', $secret);
-        $ts = '1700000000';
+        $ts = (string) now()->timestamp;
         $requestId = 'req-ord-webhook-777';
         $manifest = "id:ord01testwebhook777;request-id:{$requestId};ts:{$ts};";
         $v1 = hash_hmac('sha256', $manifest, $secret);

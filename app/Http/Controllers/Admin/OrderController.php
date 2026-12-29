@@ -44,14 +44,20 @@ class OrderController extends Controller
         ]);
     }
 
-    public function show(Order $order): Response
+    public function show(Request $request, Order $order): Response
     {
         $orderDetails = $this->adminOrderService->getOrderDetails($order);
         $pqxConfig = app(CompanySettingService::class)->getPaquetexpressConfig();
+        $user = $request->user();
 
         return Inertia::render('Admin/Orders/Show', [
             'order' => $orderDetails,
             'business' => app(CompanySettingService::class)->getBusinessProfile(),
+            'orderPermissions' => [
+                'can_refund' => (bool) $user?->canRefundOrders(),
+                'can_confirm_cash_payment' => (bool) $user?->canConfirmCashPayments(),
+                'can_manage_paquetexpress' => (bool) $user?->canManagePaquetexpressGuides(),
+            ],
             'paquetexpressMeta' => [
                 'env' => $pqxConfig['env'],
                 'has_rad_credentials' => $pqxConfig['has_rad_credentials'],
@@ -89,8 +95,10 @@ class OrderController extends Controller
         return redirect()->back()->with('success', 'El estado del pedido fue actualizado correctamente.');
     }
 
-    public function confirmCashPayment(Order $order): RedirectResponse
+    public function confirmCashPayment(Request $request, Order $order): RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canConfirmCashPayments(), 403);
+
         $this->adminOrderService->confirmCashPickupPayment($order);
 
         return redirect()->back()->with('success', 'Cobro en efectivo confirmado correctamente. El pedido quedó acreditado como pagado.');
@@ -98,6 +106,8 @@ class OrderController extends Controller
 
     public function refund(Request $request, Order $order): RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canRefundOrders(), 403);
+
         $validated = $request->validate([
             'refund_type' => ['required', 'string', 'in:full,partial'],
             'amount' => ['nullable', 'numeric', 'min:0.01'],
@@ -130,6 +140,8 @@ class OrderController extends Controller
 
     public function generatePaquetexpressGuide(Request $request, Order $order): RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canManagePaquetexpressGuides(), 403);
+
         $validated = $request->validate([
             'destination.street' => ['required', 'string', 'max:80'],
             'destination.ext_number' => ['required', 'string', 'max:15'],
@@ -188,8 +200,10 @@ class OrderController extends Controller
         return redirect()->back()->with('success', "Guía Paquetexpress generada correctamente: {$tracking}{$extraMsg}.");
     }
 
-    public function downloadPaquetexpressPdf(Order $order): HttpResponse|RedirectResponse
+    public function downloadPaquetexpressPdf(Request $request, Order $order): HttpResponse|RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canManagePaquetexpressGuides(), 403);
+
         $result = $this->adminOrderService->downloadPaquetexpressLabelPdf($order);
 
         if (empty($result['ok'])) {
@@ -202,8 +216,10 @@ class OrderController extends Controller
         ]);
     }
 
-    public function cancelPaquetexpressGuide(Order $order): RedirectResponse
+    public function cancelPaquetexpressGuide(Request $request, Order $order): RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canManagePaquetexpressGuides(), 403);
+
         $result = $this->adminOrderService->cancelPaquetexpressShipment($order);
 
         if (empty($result['ok'])) {
@@ -215,6 +231,8 @@ class OrderController extends Controller
 
     public function schedulePaquetexpressPickup(Request $request, Order $order): RedirectResponse
     {
+        abort_unless((bool) $request->user()?->canManagePaquetexpressGuides(), 403);
+
         $validated = $request->validate([
             'pickup_date' => ['required', 'date_format:Y-m-d'],
             'hour_from' => ['required', 'date_format:H:i'],

@@ -19,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'module' => \App\Http\Middleware\EnsureModuleAccess::class,
+            'role' => \App\Http\Middleware\EnsureRoleAccess::class,
         ]);
 
         $middleware->preventRequestForgery(except: [

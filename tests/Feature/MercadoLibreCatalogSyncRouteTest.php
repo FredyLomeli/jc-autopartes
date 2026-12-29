@@ -20,6 +20,7 @@ class MercadoLibreCatalogSyncRouteTest extends TestCase
         $user->id = 1;
         $user->name = 'Admin Test';
         $user->email = 'admin@jcautopartes.mx';
+        $user->role = User::ROLE_ADMIN;
 
         $mockSyncService = $this->createMock(MercadoLibreCatalogSyncService::class);
         $mockSyncService->expects($this->once())

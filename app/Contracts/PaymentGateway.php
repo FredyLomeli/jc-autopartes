@@ -20,8 +20,9 @@ interface PaymentGateway
      *
      * @param  array<string, mixed>  $headers
      * @param  string  $rawBody
+     * @param  array<string, mixed>  $queryParams
      */
-    public function verifyWebhookSignature(array $headers, string $rawBody): bool;
+    public function verifyWebhookSignature(array $headers, string $rawBody, array $queryParams = []): bool;
 
     /**
      * Obtiene los detalles y estado de un pago directamente de la pasarela.

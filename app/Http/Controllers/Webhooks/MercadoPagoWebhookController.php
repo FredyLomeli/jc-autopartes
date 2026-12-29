@@ -28,7 +28,7 @@ class MercadoPagoWebhookController extends Controller
         $rawBody = (string) $request->getContent();
 
         // 1. Verificación criptográfica de firma (HMAC-SHA256)
-        if (! $this->paymentGateway->verifyWebhookSignature($headers, $rawBody)) {
+        if (! $this->paymentGateway->verifyWebhookSignature($headers, $rawBody, $request->query())) {
             Log::warning('Webhook Mercado Pago rechazado: firma HMAC inválida', [
                 'headers' => $headers,
                 'ip' => $request->ip(),
@@ -40,11 +40,12 @@ class MercadoPagoWebhookController extends Controller
             ], 401);
         }
 
-        // 2. Extraer ID del recurso notificado
+        // 2. Extraer ID del recurso notificado (incluye data_id por conversión de "." en PHP)
         $type = $request->input('type') ?? $request->input('topic') ?? $request->query('topic');
         $dataId = $request->input('data.id')
             ?? $request->input('id')
             ?? $request->query('data.id')
+            ?? $request->query('data_id')
             ?? $request->query('id');
 
         if (empty($dataId) && ! empty($rawBody)) {
@@ -84,11 +85,7 @@ class MercadoPagoWebhookController extends Controller
                         (string) ($orderDetails['id'] ?? $dataId)
                     );
                 } elseif ($orderNumber && ($mpOrderStatus === 'processed' || in_array($txStatus, ['processed', 'approved'], true))) {
-                    $this->creditOrderByNumber((string) $orderNumber, [
-                        'payment_id' => (string) ($firstPayment['id'] ?? $dataId),
-                        'payment_type' => (string) ($firstPayment['payment_method']['type'] ?? 'mercadopago'),
-                        'merchant_order_id' => (string) ($orderDetails['id'] ?? $dataId),
-                    ]);
+                    $this->creditOrderByNumber((string) $orderNumber, orderDetails: $orderDetails);
                 }
             } else {
                 $paymentDetails = $this->paymentGateway->getPaymentDetails((string) $dataId);
@@ -97,11 +94,7 @@ class MercadoPagoWebhookController extends Controller
                 $status = $paymentDetails['status'] ?? null;
 
                 if ($orderNumber && $status === 'approved') {
-                    $this->creditOrderByNumber((string) $orderNumber, [
-                        'payment_id' => $dataId,
-                        'payment_type' => $paymentDetails['payment_type_id'] ?? 'mercadopago',
-                        'merchant_order_id' => $paymentDetails['merchant_order_id'] ?? null,
-                    ]);
+                    $this->creditOrderByNumber((string) $orderNumber, paymentDetails: $paymentDetails);
                 }
             }
         } catch (Throwable $e) {
@@ -124,24 +117,41 @@ class MercadoPagoWebhookController extends Controller
     }
 
     /**
-     * @param  array<string, mixed>  $paymentData
+     * @param  array<string, mixed>|null  $orderDetails
+     * @param  array<string, mixed>|null  $paymentDetails
      */
-    private function creditOrderByNumber(string $orderNumber, array $paymentData): void
+    private function creditOrderByNumber(string $orderNumber, ?array $orderDetails = null, ?array $paymentDetails = null): void
     {
         try {
             $order = Order::query()->where('order_number', $orderNumber)->first();
 
-            if ($order) {
-                $this->orderService->markOrderAsPaid($order, $paymentData);
+            if (! $order) {
+                Log::warning("Orden {$orderNumber} no encontrada para acreditar pago MP");
 
-                Log::info("Orden {$orderNumber} acreditada exitosamente vía Webhook MP", [
-                    'payment_id' => $paymentData['payment_id'] ?? null,
-                ]);
-            } else {
-                Log::warning("Orden {$orderNumber} no encontrada para acreditar pago MP", [
-                    'payment_id' => $paymentData['payment_id'] ?? null,
-                ]);
+                return;
             }
+
+            if ($orderDetails !== null) {
+                $verification = $this->orderService->verifyMercadoPagoOrderPayload($order, $orderDetails);
+            } elseif ($paymentDetails !== null) {
+                $verification = $this->orderService->verifyMercadoPagoPaymentPayload($order, $paymentDetails);
+            } else {
+                return;
+            }
+
+            if ($verification['verified'] !== true) {
+                Log::warning("Orden {$orderNumber} rechazada en acreditación Webhook MP", [
+                    'reason' => $verification['reason'],
+                ]);
+
+                return;
+            }
+
+            $this->orderService->markOrderAsPaid($order, $verification['payment_data']);
+
+            Log::info("Orden {$orderNumber} acreditada exitosamente vía Webhook MP", [
+                'payment_id' => $verification['payment_data']['payment_id'] ?? null,
+            ]);
         } catch (Throwable $dbEx) {
             Log::warning('No se pudo consultar orden en base de datos durante webhook', [
                 'error' => $dbEx->getMessage(),

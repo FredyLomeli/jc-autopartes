@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\URL;
 
 class Order extends Model
 {
@@ -407,9 +408,9 @@ class Order extends Model
             'shipping_cost' => $this->shipping_cost,
             'items' => $this->buildPaymentItems(),
             'back_urls' => [
-                'success' => route('checkout.success'),
-                'failure' => route('checkout.failure'),
-                'pending' => route('checkout.pending'),
+                'success' => URL::temporarySignedRoute('checkout.success', now()->addHours(24), ['external_reference' => $this->order_number]),
+                'failure' => URL::temporarySignedRoute('checkout.failure', now()->addHours(24), ['external_reference' => $this->order_number]),
+                'pending' => URL::temporarySignedRoute('checkout.pending', now()->addHours(24), ['external_reference' => $this->order_number]),
             ],
         ];
     }

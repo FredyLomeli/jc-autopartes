@@ -217,15 +217,15 @@ Se revisaron rutas (`web.php`, `api.php`, `auth.php`), middlewares, controladore
 ### Bloque Seguridad 1 — Crítico + Alto (Bloqueantes de Producción)
 | ID | Tarea | Pruebas PHPUnit a agregar/ajustar | Estado |
 | :--- | :--- | :--- | :---: |
-| `SEG-01` | No sobrescribir columnas MP por `GET`; validar `external_reference` y monto en `CheckoutController::success()` | Test de intento de reutilizar `order_id` ajeno o con monto menor | Pendiente |
-| `SEG-02` | Exigir sesión coincidente o `temporarySignedRoute` en `/checkout/exito`, `/pendiente`, `/fallo` | Test de acceso sin firma/sesión no expone PII ni RFC | Pendiente |
-| `SEG-03` | Agregar `throttle` en `checkout.store` (`5,1`), `quote-shipping` (`15,1`), `cart.coupon.apply` (`10,1`) + límite `cash_on_pickup` | Test de respuestas `429` al exceder límites | Pendiente |
-| `SEG-04` | Validación estricta `hash_equals` de `state` en OAuth MP y ML | Test de callback sin `state` en sesión es rechazado | Pendiente |
-| `SEG-05` | Endurecer webhooks ML (`application_id` obligatorio + regex recurso), WhatsApp y MP (*fail-closed* en prod + ventana `ts`) + `throttle:120,1` en `/api/webhooks/*` | Tests de rechazo sin secreto/firma/app_id y `ts` expirado | Pendiente |
-| `SEG-06` | `JSON_HEX_TAG \| JSON_HEX_AMP \| JSON_HEX_APOS \| JSON_HEX_QUOT` en JSON-LD de `show.blade.php` | Test que verifica escape de `</script>` en título/JSON-LD | Pendiente |
-| `SEG-07` | RBAC *fail-closed* en `User::isAdmin()`, `User::allowedModules()` y `HandleInertiaRequests` | Test de usuario con `role = null` o desconocido recibe `403` | Pendiente |
-| `SEG-08` | Restringir `orders.refund` a Admin (y permisos de efectivo/guías según decisión #1) | Test de rol no-admin bloqueado en `/reembolsar` | Pendiente |
-| `SEG-09` | Restringir `photo_urls.*` + `realpath()` dentro de `storage/app/public/products` o `public/imagenes` + MIME real | Test de rechazo de `../../.env` en `SaveProductRequest` y `resolveLocalPhotoPath` | Pendiente |
+| `SEG-01` | No sobrescribir columnas MP por `GET`; validar `external_reference` y monto en `CheckoutController::success()` | Test de intento de reutilizar `order_id` ajeno o con monto menor | Completado (QA Aprobado) |
+| `SEG-02` | Exigir sesión coincidente o `temporarySignedRoute` en `/checkout/exito`, `/pendiente`, `/fallo` | Test de acceso sin firma/sesión no expone PII ni RFC | Completado (QA Aprobado) |
+| `SEG-03` | Agregar `throttle` en `checkout.store` (`5,1`), `quote-shipping` (`15,1`), `cart.coupon.apply` (`10,1`) + límite `cash_on_pickup` | Test de respuestas `429` al exceder límites | Completado (QA Aprobado) |
+| `SEG-04` | Validación estricta `hash_equals` de `state` en OAuth MP y ML | Test de callback sin `state` en sesión es rechazado | Completado (QA Aprobado) |
+| `SEG-05` | Endurecer webhooks ML (`application_id` obligatorio + regex recurso), WhatsApp y MP (*fail-closed* en prod + ventana `ts`) + `throttle:120,1` en `/api/webhooks/*` | Tests de rechazo sin secreto/firma/app_id y `ts` expirado | Completado (QA Aprobado) |
+| `SEG-06` | `JSON_HEX_TAG \| JSON_HEX_AMP \| JSON_HEX_APOS \| JSON_HEX_QUOT` en JSON-LD de `show.blade.php` | Test que verifica escape de `</script>` en título/JSON-LD | Completado (QA Aprobado) |
+| `SEG-07` | RBAC *fail-closed* en `User::isAdmin()`, `User::allowedModules()` y `HandleInertiaRequests` | Test de usuario con `role = null` o desconocido recibe `403` | Completado (QA Aprobado) |
+| `SEG-08` | Restringir `orders.refund` a Admin (y permisos de efectivo/guías según decisión #1) | Test de rol no-admin bloqueado en `/reembolsar` | Completado (QA Aprobado) |
+| `SEG-09` | Restringir `photo_urls.*` + `realpath()` dentro de `storage/app/public/products` o `public/imagenes` + MIME real | Test de rechazo de `../../.env` en `SaveProductRequest` y `resolveLocalPhotoPath` | Completado (QA Aprobado) |
 
 ### Bloque Seguridad 2 — Medio + Bajo + Hardening Nginx
 | ID | Tarea | Pruebas PHPUnit / Verificación | Estado |
@@ -247,13 +247,14 @@ Se revisaron rutas (`web.php`, `api.php`, `auth.php`), middlewares, controladore
 
 ---
 
-## 4. Decisiones de Negocio Pendientes Antes de Ejecutar
+## 4. Decisiones de Negocio Acordadas (Cerradas el `2026-12-28 23:26`)
 
-1. **Permisos en `/admin/pedidos` (`SEG-08`):**
-   - **Reembolsos MP / efectivo:** ¿solo `Administrador`? *(Recomendado)*.
-   - **Confirmar cobro en efectivo:** ¿`Administrador` + `Ventas / Mostrador`?
-   - **Emitir / cancelar guías Paquetexpress:** ¿`Administrador` + `Almacén / Envíos`?
-2. **Visibilidad en CRM WhatsApp (`SEG-16`):**
-   - ¿Asesores no-admin solo ven/responden **sus chats asignados + sin asignar**, y solo `Administrador` ve todos y reasigna? *(Recomendado)*, ¿o prefieren bandeja compartida entre asesores bloqueando solo reasignación y simulador?
-3. **Subida de `.svg` en logotipos (`SEG-17`):**
-   - ¿Restringir a `JPG / PNG / WEBP` *(Recomendado)* o conservar `.svg` añadiendo `Content-Security-Policy: default-src 'none'; sandbox` en Nginx?
+1. **Permisos en `/admin/pedidos` (`SEG-08` — Aplicado en Bloque Seguridad 1):**
+   - **Reembolsos MP / efectivo:** solo `Administrador`.
+   - **Confirmar cobro en efectivo:** `Administrador` + `Ventas / Mostrador`.
+   - **Emitir / PDF / cancelar / programar guías Paquetexpress:** `Administrador` + `Almacén / Envíos`.
+   - **Rastreo en vivo (solo lectura):** permanece accesible para los roles con `module:orders`.
+2. **Visibilidad en CRM WhatsApp (`SEG-16` — Programado para Bloque Seguridad 2):**
+   - Asesores no-admin solo ven/responden **sus chats asignados + sin asignar**, y solo `Administrador` ve todos y reasigna.
+3. **Subida de `.svg` en logotipos (`SEG-17` — Programado para Bloque Seguridad 2):**
+   - Restringir a **`JPG / PNG / WEBP`** (sin `.svg`).

@@ -236,6 +236,23 @@ class CheckoutController extends Controller
                 ]);
             }
 
+            if (
+                $deliveryMethod === Order::DELIVERY_PICKUP
+                && ($customerData['payment_gateway'] ?? null) === Order::GATEWAY_CASH_ON_PICKUP
+                && $this->orderService->hasReachedPendingCashOnPickupLimit(
+                    (string) ($customerData['customer_phone'] ?? ''),
+                    $request->ip()
+                )
+            ) {
+                return redirect()
+                    ->route('checkout.index')
+                    ->withInput()
+                    ->withErrors([
+                        'payment_gateway' => 'Alcanzaste el límite de pedidos pendientes de cobro en mostrador. Completa o cancela uno antes de apartar otro, o paga en línea con Mercado Pago.',
+                    ])
+                    ->with('error', 'Alcanzaste el límite de pedidos pendientes de cobro en mostrador.');
+            }
+
             // 1. Crear el pedido en estado 'pending_payment'
             $order = $this->orderService->createOrderFromCart(
                 $customerData,
@@ -304,10 +321,11 @@ class CheckoutController extends Controller
 
     public function success(Request $request): View|RedirectResponse
     {
-        $orderNumber = $request->query('external_reference')
-            ?? session()->get('checkout.last_order_number');
+        $queryOrderNumber = trim((string) $request->query('external_reference', ''));
+        $sessionOrderNumber = trim((string) (session()->get('checkout.last_order_number') ?? ''));
+        $orderNumber = $queryOrderNumber !== '' ? $queryOrderNumber : $sessionOrderNumber;
 
-        if (! $orderNumber) {
+        if ($orderNumber === '') {
             return redirect()->route('home');
         }
 
@@ -316,47 +334,47 @@ class CheckoutController extends Controller
             ->where('order_number', $orderNumber)
             ->first();
 
-        if (! $order) {
+        if (! $order || ! $this->hasValidCheckoutAccess($request, $order)) {
+            if ($queryOrderNumber !== '') {
+                return redirect()
+                    ->route('public.tracking.index')
+                    ->with('error', 'Por seguridad, para consultar el detalle o estado de tu pedido ingresa tu número de folio y correo electrónico o los últimos 4 dígitos de tu teléfono.');
+            }
+
             return redirect()->route('home');
         }
 
-        // Si Mercado Pago adjunta payment_id u order_id en la redirección, registrar y verificar por Orders API si aplica
-        $paymentId = $request->query('payment_id') ?? $request->query('collection_id');
-        $mpOrderId = $request->query('order_id') ?? $request->query('merchant_order_id') ?? $order->mercadopago_merchant_order_id;
-
-        if (($paymentId || $mpOrderId) && empty($order->mercadopago_payment_id)) {
-            $order->update([
-                'mercadopago_payment_id' => $paymentId ? (string) $paymentId : null,
-                'mercadopago_payment_type' => $request->query('payment_type'),
-                'mercadopago_merchant_order_id' => $mpOrderId ? (string) $mpOrderId : $order->mercadopago_merchant_order_id,
-            ]);
+        // Consultar únicamente el ID de orden de Mercado Pago persistido en servidor (nunca aceptar IDs por GET)
+        $persistedMpOrderId = trim((string) ($order->mercadopago_merchant_order_id ?? ''));
+        if ($persistedMpOrderId === '' && str_starts_with((string) ($order->mercadopago_preference_id ?? ''), 'ORD')) {
+            $persistedMpOrderId = trim((string) $order->mercadopago_preference_id);
         }
 
-        if (! $order->isPaid() && ! $order->isCashOnPickup() && $mpOrderId && method_exists($this->paymentGateway, 'getOrderDetails')) {
+        if (! $order->isPaid() && ! $order->isCashOnPickup() && $persistedMpOrderId !== '' && method_exists($this->paymentGateway, 'getOrderDetails')) {
             try {
                 /** @var array<string, mixed> $mpOrder */
-                $mpOrder = $this->paymentGateway->getOrderDetails((string) $mpOrderId);
-                $mpStatus = strtolower((string) ($mpOrder['status'] ?? ''));
-                $firstPayment = (array) ($mpOrder['transactions']['payments'][0] ?? []);
-                $txStatus = strtolower((string) ($firstPayment['status'] ?? ''));
+                $mpOrder = $this->paymentGateway->getOrderDetails($persistedMpOrderId);
+                $verification = $this->orderService->verifyMercadoPagoOrderPayload($order, $mpOrder);
 
-                if ($mpStatus === 'processed' || in_array($txStatus, ['processed', 'approved'], true)) {
-                    $order = $this->orderService->markOrderAsPaid($order, [
-                        'payment_id' => (string) ($firstPayment['id'] ?? $paymentId ?? $mpOrderId),
-                        'payment_type' => (string) ($firstPayment['payment_method']['type'] ?? $request->query('payment_type') ?? 'mercadopago'),
-                        'merchant_order_id' => (string) ($mpOrder['id'] ?? $mpOrderId),
+                if ($verification['verified'] === true) {
+                    $order = $this->orderService->markOrderAsPaid($order, $verification['payment_data']);
+                } else {
+                    Log::warning('Verificación de pago MP rechazada en CheckoutController::success', [
+                        'order_number' => $order->order_number,
+                        'mp_order_id' => $persistedMpOrderId,
+                        'reason' => $verification['reason'],
                     ]);
                 }
             } catch (Throwable $e) {
                 Log::warning('No se pudo verificar estado de orden MP en callback de éxito', [
                     'order_number' => $order->order_number,
-                    'mp_order_id' => $mpOrderId,
+                    'mp_order_id' => $persistedMpOrderId,
                     'error' => $e->getMessage(),
                 ]);
             }
         }
 
-        // Limpiar carrito de compras al confirmar pago
+        // Limpiar carrito de compras al confirmar acceso autorizado al pedido
         $this->cartService->clear();
 
         return view('public.checkout.success', [
@@ -366,12 +384,17 @@ class CheckoutController extends Controller
 
     public function failure(Request $request): View|RedirectResponse
     {
-        $orderNumber = $request->query('external_reference')
-            ?? session()->get('checkout.last_order_number');
+        $queryOrderNumber = trim((string) $request->query('external_reference', ''));
+        $sessionOrderNumber = trim((string) (session()->get('checkout.last_order_number') ?? ''));
+        $orderNumber = $queryOrderNumber !== '' ? $queryOrderNumber : $sessionOrderNumber;
 
-        $order = $orderNumber
+        $order = $orderNumber !== ''
             ? Order::query()->with('items')->where('order_number', $orderNumber)->first()
             : null;
+
+        if ($order !== null && ! $this->hasValidCheckoutAccess($request, $order)) {
+            $order = null;
+        }
 
         return view('public.checkout.failure', [
             'order' => $order,
@@ -381,10 +404,11 @@ class CheckoutController extends Controller
 
     public function pending(Request $request): View|RedirectResponse
     {
-        $orderNumber = $request->query('external_reference')
-            ?? session()->get('checkout.last_order_number');
+        $queryOrderNumber = trim((string) $request->query('external_reference', ''));
+        $sessionOrderNumber = trim((string) (session()->get('checkout.last_order_number') ?? ''));
+        $orderNumber = $queryOrderNumber !== '' ? $queryOrderNumber : $sessionOrderNumber;
 
-        if (! $orderNumber) {
+        if ($orderNumber === '') {
             return redirect()->route('home');
         }
 
@@ -393,7 +417,13 @@ class CheckoutController extends Controller
             ->where('order_number', $orderNumber)
             ->first();
 
-        if (! $order) {
+        if (! $order || ! $this->hasValidCheckoutAccess($request, $order)) {
+            if ($queryOrderNumber !== '') {
+                return redirect()
+                    ->route('public.tracking.index')
+                    ->with('error', 'Por seguridad, para consultar el detalle o estado de tu pedido ingresa tu número de folio y correo electrónico o los últimos 4 dígitos de tu teléfono.');
+            }
+
             return redirect()->route('home');
         }
 
@@ -403,6 +433,31 @@ class CheckoutController extends Controller
         return view('public.checkout.pending', [
             'order' => $order,
         ]);
+    }
+
+    /**
+     * Exige coincidencia de folio en sesión o URL firmada temporalmente ligada a `external_reference`.
+     * Tolera parámetros extra anexados por Mercado Pago en back_urls sin ignorar external_reference/expires/signature.
+     */
+    private function hasValidCheckoutAccess(Request $request, Order $order): bool
+    {
+        $sessionOrderNumber = session()->get('checkout.last_order_number');
+        if (is_string($sessionOrderNumber) && $sessionOrderNumber !== '' && hash_equals($order->order_number, $sessionOrderNumber)) {
+            return true;
+        }
+
+        $ignoredParams = array_values(array_diff(
+            array_keys($request->query()),
+            ['external_reference', 'expires', 'signature']
+        ));
+
+        if (! $request->hasValidSignatureWhileIgnoring($ignoredParams)) {
+            return false;
+        }
+
+        $signedOrderNumber = trim((string) $request->query('external_reference', ''));
+
+        return $signedOrderNumber !== '' && hash_equals($order->order_number, $signedOrderNumber);
     }
 
     /**

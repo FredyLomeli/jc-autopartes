@@ -872,21 +872,94 @@ class MercadoLibreProductPushService
         return $trimmed;
     }
 
-    private function resolveLocalPhotoPath(string $path): ?string
+    /**
+     * Valida que una ruta local exista dentro de directorios de imágenes permitidos (realpath sin traversal)
+     * y que su contenido corresponda realmente a un formato de imagen permitido.
+     */
+    public static function resolveSafeLocalImageFile(string $candidatePath, ?string $expectedBaseDir = null): ?string
     {
-        $candidates = [];
-
-        if (Str::startsWith($path, 'storage/')) {
-            $relative = ltrim(Str::after($path, 'storage/'), '/');
-            $candidates[] = Storage::disk('public')->path($relative);
+        $trimmed = trim($candidatePath);
+        if (
+            $trimmed === ''
+            || str_contains($trimmed, "\0")
+            || str_contains($trimmed, '..')
+            || str_contains($trimmed, '\\')
+        ) {
+            return null;
         }
 
-        $candidates[] = public_path(ltrim($path, '/'));
+        $realCandidate = realpath($trimmed);
+        if ($realCandidate === false || ! is_file($realCandidate) || ! is_readable($realCandidate)) {
+            return null;
+        }
 
-        foreach ($candidates as $candidate) {
-            if (is_file($candidate) && is_readable($candidate)) {
-                return $candidate;
+        $allowedBases = $expectedBaseDir !== null
+            ? [$expectedBaseDir]
+            : [
+                Storage::disk('public')->path('products'),
+                public_path('imagenes'),
+            ];
+
+        $withinAllowedBase = false;
+        foreach ($allowedBases as $baseDir) {
+            $realBase = realpath($baseDir);
+            if ($realBase === false) {
+                continue;
             }
+
+            if (str_starts_with($realCandidate, rtrim($realBase, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
+                $withinAllowedBase = true;
+                break;
+            }
+        }
+
+        if (! $withinAllowedBase) {
+            return null;
+        }
+
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $detectedMime = $finfo->file($realCandidate);
+        if (is_string($detectedMime) && in_array(strtolower($detectedMime), $allowedMimes, true)) {
+            return $realCandidate;
+        }
+
+        $imageInfo = @getimagesize($realCandidate);
+        if (is_array($imageInfo) && isset($imageInfo['mime']) && in_array(strtolower((string) $imageInfo['mime']), $allowedMimes, true)) {
+            return $realCandidate;
+        }
+
+        return null;
+    }
+
+    private function resolveLocalPhotoPath(string $path): ?string
+    {
+        $trimmed = trim($path);
+        if (
+            $trimmed === ''
+            || str_contains($trimmed, "\0")
+            || str_contains($trimmed, '..')
+            || str_contains($trimmed, '\\')
+        ) {
+            return null;
+        }
+
+        $normalized = ltrim($trimmed, '/');
+
+        if (Str::startsWith($normalized, 'storage/products/')) {
+            $relative = Str::after($normalized, 'storage/');
+
+            return self::resolveSafeLocalImageFile(
+                Storage::disk('public')->path($relative),
+                Storage::disk('public')->path('products')
+            );
+        }
+
+        if (Str::startsWith($normalized, 'imagenes/')) {
+            return self::resolveSafeLocalImageFile(
+                public_path($normalized),
+                public_path('imagenes')
+            );
         }
 
         return null;

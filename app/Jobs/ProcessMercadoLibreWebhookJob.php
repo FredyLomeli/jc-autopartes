@@ -74,10 +74,10 @@ class ProcessMercadoLibreWebhookJob implements ShouldQueue
         }
 
         $topic = strtolower(trim($this->topic));
-        $resourceId = $this->extractResourceId($this->resource);
+        $resourceId = self::extractValidResourceId($topic, $this->resource);
 
-        if ($resourceId === '') {
-            Log::warning('[MLWebhookJob] Recurso vacío en notificación.', [
+        if ($resourceId === null) {
+            Log::warning('[MLWebhookJob] Recurso con formato inválido en notificación.', [
                 'topic' => $topic,
                 'resource' => $this->resource,
             ]);
@@ -149,15 +149,26 @@ class ProcessMercadoLibreWebhookJob implements ShouldQueue
         }
     }
 
-    private function extractResourceId(string $resource): string
+    public static function extractValidResourceId(string $topic, string $resource): ?string
     {
+        $normalizedTopic = strtolower(trim($topic));
         $clean = trim(explode('?', $resource)[0], '/');
         if ($clean === '') {
-            return '';
+            return null;
         }
 
-        $segments = explode('/', $clean);
+        if ($normalizedTopic === 'items') {
+            return preg_match('/^(?:items\/)?(ML[A-Z]\d+)$/i', $clean, $matches) === 1
+                ? strtoupper($matches[1])
+                : null;
+        }
 
-        return (string) end($segments);
+        if (in_array($normalizedTopic, ['orders_v2', 'orders'], true)) {
+            return preg_match('/^(?:orders\/)?(\d+)$/', $clean, $matches) === 1
+                ? $matches[1]
+                : null;
+        }
+
+        return null;
     }
 }

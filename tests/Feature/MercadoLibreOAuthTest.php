@@ -32,6 +32,7 @@ class MercadoLibreOAuthTest extends TestCase
             'id' => 1,
             'name' => 'Admin User',
             'email' => 'admin@jcautopartes.mx',
+            'role' => User::ROLE_ADMIN,
         ]);
 
         $response = $this->actingAs($user)->get('/admin/integraciones/mercadolibre/conectar');
@@ -51,6 +52,7 @@ class MercadoLibreOAuthTest extends TestCase
             'id' => 1,
             'name' => 'Admin User',
             'email' => 'admin@jcautopartes.mx',
+            'role' => User::ROLE_ADMIN,
         ]);
 
         $response = $this->actingAs($user)->get('/admin/integraciones/mercadolibre/conectar');
@@ -66,6 +68,7 @@ class MercadoLibreOAuthTest extends TestCase
             'id' => 1,
             'name' => 'Admin User',
             'email' => 'admin@jcautopartes.mx',
+            'role' => User::ROLE_ADMIN,
         ]);
 
         $response = $this->actingAs($user)->get('/admin/integraciones/mercadolibre/callback?error=access_denied&error_description=User+denied+access');
@@ -80,6 +83,7 @@ class MercadoLibreOAuthTest extends TestCase
             'id' => 1,
             'name' => 'Admin User',
             'email' => 'admin@jcautopartes.mx',
+            'role' => User::ROLE_ADMIN,
         ]);
 
         $response = $this->actingAs($user)

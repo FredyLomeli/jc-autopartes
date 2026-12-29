@@ -41,12 +41,18 @@ class MercadoPagoAuthController extends Controller
         }
 
         $expectedState = $request->session()->pull('mp_oauth_state');
-        $receivedState = $request->get('state');
+        $receivedState = $request->query('state');
 
-        if ($expectedState && $expectedState !== $receivedState) {
+        if (
+            ! is_string($expectedState)
+            || $expectedState === ''
+            || ! is_string($receivedState)
+            || $receivedState === ''
+            || ! hash_equals($expectedState, $receivedState)
+        ) {
             return redirect()
                 ->route('admin.settings.index')
-                ->with('error', 'Error de seguridad en la respuesta de Mercado Pago (State no coincide). Intenta nuevamente.');
+                ->with('error', 'Error de seguridad en la respuesta de Mercado Pago (State faltante o no coincide). Intenta nuevamente.');
         }
 
         $code = (string) $request->get('code');

@@ -14,14 +14,16 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::post('/webhooks/mercadopago', [MercadoPagoWebhookController::class, 'handle'])
-    ->name('api.webhooks.mercadopago');
+Route::middleware('throttle:120,1,webhooks')->group(function () {
+    Route::post('/webhooks/mercadopago', [MercadoPagoWebhookController::class, 'handle'])
+        ->name('api.webhooks.mercadopago');
 
-Route::post('/webhooks/mercadolibre', [MercadoLibreWebhookController::class, 'handle'])
-    ->name('api.webhooks.mercadolibre');
+    Route::post('/webhooks/mercadolibre', [MercadoLibreWebhookController::class, 'handle'])
+        ->name('api.webhooks.mercadolibre');
 
-Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
-    ->name('api.webhooks.whatsapp.verify');
+    Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
+        ->name('api.webhooks.whatsapp.verify');
 
-Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
-    ->name('api.webhooks.whatsapp');
+    Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
+        ->name('api.webhooks.whatsapp');
+});

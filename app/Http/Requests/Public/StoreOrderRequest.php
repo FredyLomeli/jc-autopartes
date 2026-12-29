@@ -52,6 +52,7 @@ class StoreOrderRequest extends FormRequest
             'billing_tax_regime' => ['required_if:requires_invoice,true', 'nullable', 'string', Rule::in(array_keys(Order::TAX_REGIMES))],
             'billing_cfdi_use' => ['required_if:requires_invoice,true', 'nullable', 'string', Rule::in(array_keys(Order::CFDI_USES))],
             'billing_postal_code' => ['required_if:requires_invoice,true', 'nullable', 'regex:/^[0-9]{5}$/'],
+            'website' => ['nullable', 'string', 'max:0'],
         ];
     }
 
@@ -82,6 +83,7 @@ class StoreOrderRequest extends FormRequest
             'billing_postal_code.required_if' => 'El Código Postal fiscal (5 dígitos) es obligatorio para facturar.',
             'billing_postal_code.regex' => 'El Código Postal fiscal debe tener exactamente 5 dígitos.',
             'payment_gateway.in' => 'El método de pago seleccionado no es válido.',
+            'website.max' => 'No se pudo procesar la solicitud.',
         ];
     }
 

@@ -205,18 +205,22 @@ class MercadoPagoPaymentGateway implements PaymentGateway
      *
      * @param  array<string, mixed>  $headers
      * @param  string  $rawBody
+     * @param  array<string, mixed>  $queryParams
      */
-    public function verifyWebhookSignature(array $headers, string $rawBody): bool
+    public function verifyWebhookSignature(array $headers, string $rawBody, array $queryParams = []): bool
     {
-        // En ausencia de secreto configurado o en entorno local simulado, admitir webhook
+        // Fail-closed: rechazar cualquier webhook si falta el secreto configurado
         if (empty($this->webhookSecret)) {
-            return true;
+            return false;
         }
 
-        $xSignature = (string) ($headers['x-signature'][0] ?? $headers['x-signature'] ?? '');
-        $xRequestId = (string) ($headers['x-request-id'][0] ?? $headers['x-request-id'] ?? '');
+        $normalizedHeaders = array_change_key_case($headers, CASE_LOWER);
+        $rawSig = $normalizedHeaders['x-signature'] ?? '';
+        $rawReqId = $normalizedHeaders['x-request-id'] ?? '';
+        $xSignature = (string) (is_array($rawSig) ? ($rawSig[0] ?? '') : $rawSig);
+        $xRequestId = (string) (is_array($rawReqId) ? ($rawReqId[0] ?? '') : $rawReqId);
 
-        if (empty($xSignature) || empty($xRequestId)) {
+        if ($xSignature === '' || $xRequestId === '') {
             return false;
         }
 
@@ -231,15 +235,33 @@ class MercadoPagoPaymentGateway implements PaymentGateway
         $ts = $parts['ts'] ?? null;
         $v1 = $parts['v1'] ?? null;
 
-        if (! $ts || ! $v1) {
+        if (! $ts || ! $v1 || ! ctype_digit((string) $ts)) {
             return false;
         }
 
-        // Obtener data.id del payload (Mercado Pago firma los IDs alfanuméricos en minúsculas)
+        // Validar ventana temporal contra ataques de repetición (replay)
+        $tsInt = (int) $ts;
+        if ($tsInt > 9999999999) {
+            $tsInt = intdiv($tsInt, 1000);
+        }
+        $tolerance = max(1, (int) config('mercadopago.webhook_ts_tolerance', 300));
+        if (abs(now()->timestamp - $tsInt) > $tolerance) {
+            return false;
+        }
+
+        // Obtener data.id desde query string (contemplando conversión de "." a "_" en PHP) o body JSON
         $dataId = '';
-        $decoded = json_decode($rawBody, true);
-        if (is_array($decoded) && isset($decoded['data']['id'])) {
-            $dataId = strtolower((string) $decoded['data']['id']);
+        $queryData = $queryParams['data.id']
+            ?? $queryParams['data_id']
+            ?? (is_array($queryParams['data'] ?? null) ? ($queryParams['data']['id'] ?? null) : null);
+
+        if (is_scalar($queryData) && trim((string) $queryData) !== '') {
+            $dataId = strtolower(trim((string) $queryData));
+        } else {
+            $decoded = json_decode($rawBody, true);
+            if (is_array($decoded) && isset($decoded['data']['id']) && is_scalar($decoded['data']['id'])) {
+                $dataId = strtolower(trim((string) $decoded['data']['id']));
+            }
         }
 
         $manifest = "id:{$dataId};request-id:{$xRequestId};ts:{$ts};";

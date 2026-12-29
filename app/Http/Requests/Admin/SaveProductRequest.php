@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\Product;
+use App\Services\AdminProductService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -70,7 +71,25 @@ class SaveProductRequest extends FormRequest
             'status' => ['required', 'string', Rule::in(['draft', 'published'])],
             'is_featured' => ['nullable', 'boolean'],
             'photo_urls' => ['nullable', 'array', 'max:10'],
-            'photo_urls.*' => ['nullable', 'string', 'max:500'],
+            'photo_urls.*' => [
+                'nullable',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($value === null) {
+                        return;
+                    }
+
+                    $clean = trim((string) $value);
+                    if ($clean === '') {
+                        return;
+                    }
+
+                    if (! AdminProductService::isAllowedPhotoPath($clean)) {
+                        $fail('Cada ruta o URL de fotografía debe usar https:// o pertenecer a storage/products/ o imagenes/.');
+                    }
+                },
+            ],
             'photos' => ['nullable', 'array', 'max:8'],
             'photos.*' => ['file', 'image', 'max:4096'],
         ];

@@ -29,6 +29,8 @@ use InvalidArgumentException;
  */
 class OrderService
 {
+    public const MAX_PENDING_CASH_ON_PICKUP_ORDERS = 3;
+
     public function __construct(
         private readonly StockService $stockService,
         private readonly PriceService $priceService,
@@ -184,6 +186,190 @@ class OrderService
 
             return $order->load('items');
         });
+    }
+
+    /**
+     * Verifica si el teléfono o IP alcanzó el límite de pedidos contra entrega en tienda pendientes de cobro.
+     */
+    public function hasReachedPendingCashOnPickupLimit(string $customerPhone, ?string $ipAddress = null): bool
+    {
+        $digits = preg_replace('/\D+/', '', $customerPhone) ?? '';
+        $normalizedPhone = strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+        $cleanIp = $ipAddress !== null ? trim($ipAddress) : '';
+        $ipCutoff = now()->subHours(24);
+
+        $pendingOrders = Order::query()
+            ->select(['id', 'customer_phone', 'metadata', 'created_at'])
+            ->where('payment_gateway', Order::GATEWAY_CASH_ON_PICKUP)
+            ->where('payment_status', Order::PAYMENT_PENDING)
+            ->whereNotIn('order_status', [Order::STATUS_CANCELLED, Order::STATUS_DELIVERED])
+            ->get();
+
+        $phoneMatches = 0;
+        $ipMatches = 0;
+
+        foreach ($pendingOrders as $pendingOrder) {
+            if ($normalizedPhone !== '') {
+                $orderDigits = preg_replace('/\D+/', '', (string) $pendingOrder->customer_phone) ?? '';
+                $orderNormalizedPhone = strlen($orderDigits) >= 10 ? substr($orderDigits, -10) : $orderDigits;
+
+                if ($orderNormalizedPhone !== '' && hash_equals($normalizedPhone, $orderNormalizedPhone)) {
+                    $phoneMatches++;
+                }
+            }
+
+            if (
+                $cleanIp !== ''
+                && ($pendingOrder->metadata['ip_address'] ?? null) === $cleanIp
+                && $pendingOrder->created_at !== null
+                && $pendingOrder->created_at->greaterThanOrEqualTo($ipCutoff)
+            ) {
+                $ipMatches++;
+            }
+        }
+
+        if ($phoneMatches >= self::MAX_PENDING_CASH_ON_PICKUP_ORDERS) {
+            return true;
+        }
+
+        return $cleanIp !== '' && $ipMatches >= self::MAX_PENDING_CASH_ON_PICKUP_ORDERS;
+    }
+
+    /**
+     * Valida que una orden consultada en Mercado Pago Orders API pertenezca al pedido local,
+     * esté acreditada y cubra el total y moneda esperados.
+     *
+     * @param  array<string, mixed>  $mpOrder
+     * @return array{verified: bool, reason: ?string, payment_data: array<string, mixed>}
+     */
+    public function verifyMercadoPagoOrderPayload(Order $order, array $mpOrder): array
+    {
+        $expectedOrderId = trim((string) ($order->mercadopago_merchant_order_id ?? ''));
+        $remoteOrderId = trim((string) ($mpOrder['id'] ?? ''));
+
+        if ($expectedOrderId !== '' && $remoteOrderId !== '' && ! hash_equals($expectedOrderId, $remoteOrderId)) {
+            return ['verified' => false, 'reason' => 'order_id_mismatch', 'payment_data' => []];
+        }
+
+        $remoteRef = trim((string) ($mpOrder['external_reference'] ?? ''));
+        if ($remoteRef === '' || ! hash_equals((string) $order->order_number, $remoteRef)) {
+            return ['verified' => false, 'reason' => 'external_reference_mismatch', 'payment_data' => []];
+        }
+
+        $mpStatus = strtolower(trim((string) ($mpOrder['status'] ?? '')));
+        $payments = array_values(array_filter(
+            (array) ($mpOrder['transactions']['payments'] ?? []),
+            'is_array'
+        ));
+        $approvedPayments = array_values(array_filter(
+            $payments,
+            static fn (array $p): bool => in_array(strtolower(trim((string) ($p['status'] ?? ''))), ['processed', 'approved'], true)
+        ));
+
+        if ($mpStatus !== 'processed' && $approvedPayments === []) {
+            return ['verified' => false, 'reason' => 'status_not_approved', 'payment_data' => []];
+        }
+
+        $paidAmount = null;
+        if (isset($mpOrder['total_paid_amount']) && is_numeric($mpOrder['total_paid_amount'])) {
+            $paidAmount = (float) $mpOrder['total_paid_amount'];
+        } else {
+            $sum = 0.0;
+            $hasNumericPaymentAmount = false;
+            foreach ($approvedPayments as $payment) {
+                $candidateAmount = $payment['paid_amount'] ?? $payment['amount'] ?? null;
+                if (is_numeric($candidateAmount)) {
+                    $sum += (float) $candidateAmount;
+                    $hasNumericPaymentAmount = true;
+                }
+            }
+
+            if ($hasNumericPaymentAmount) {
+                $paidAmount = $sum;
+            } elseif ($mpStatus === 'processed' && isset($mpOrder['total_amount']) && is_numeric($mpOrder['total_amount'])) {
+                $paidAmount = (float) $mpOrder['total_amount'];
+            }
+        }
+
+        if ($paidAmount === null) {
+            return ['verified' => false, 'reason' => 'missing_paid_amount', 'payment_data' => []];
+        }
+
+        if (($paidAmount + 0.01) < round((float) $order->total, 2)) {
+            return ['verified' => false, 'reason' => 'insufficient_amount', 'payment_data' => []];
+        }
+
+        $remoteCurrency = strtoupper(trim((string) (
+            $mpOrder['currency']
+            ?? $mpOrder['currency_id']
+            ?? ($approvedPayments[0]['currency'] ?? $approvedPayments[0]['currency_id'] ?? '')
+        )));
+        $expectedCurrency = strtoupper(trim((string) ($order->currency ?: 'MXN')));
+
+        if ($remoteCurrency !== '' && $remoteCurrency !== $expectedCurrency) {
+            return ['verified' => false, 'reason' => 'currency_mismatch', 'payment_data' => []];
+        }
+
+        $firstPayment = $approvedPayments[0] ?? $payments[0] ?? [];
+
+        return [
+            'verified' => true,
+            'reason' => null,
+            'payment_data' => [
+                'payment_id' => (string) ($firstPayment['id'] ?? ($remoteOrderId !== '' ? $remoteOrderId : $expectedOrderId)),
+                'payment_type' => (string) ($firstPayment['payment_method']['type'] ?? 'mercadopago'),
+                'merchant_order_id' => (string) ($remoteOrderId !== '' ? $remoteOrderId : $expectedOrderId),
+            ],
+        ];
+    }
+
+    /**
+     * Valida que un pago legacy consultado en Mercado Pago Payments API pertenezca al pedido local,
+     * esté aprobado y cubra el total y moneda esperados.
+     *
+     * @param  array<string, mixed>  $paymentDetails
+     * @return array{verified: bool, reason: ?string, payment_data: array<string, mixed>}
+     */
+    public function verifyMercadoPagoPaymentPayload(Order $order, array $paymentDetails): array
+    {
+        $remoteRef = trim((string) ($paymentDetails['external_reference'] ?? ''));
+        if ($remoteRef === '' || ! hash_equals((string) $order->order_number, $remoteRef)) {
+            return ['verified' => false, 'reason' => 'external_reference_mismatch', 'payment_data' => []];
+        }
+
+        $status = strtolower(trim((string) ($paymentDetails['status'] ?? '')));
+        if ($status !== 'approved') {
+            return ['verified' => false, 'reason' => 'status_not_approved', 'payment_data' => []];
+        }
+
+        $paidAmount = (isset($paymentDetails['transaction_amount']) && is_numeric($paymentDetails['transaction_amount']))
+            ? (float) $paymentDetails['transaction_amount']
+            : null;
+
+        if ($paidAmount === null) {
+            return ['verified' => false, 'reason' => 'missing_paid_amount', 'payment_data' => []];
+        }
+
+        if (($paidAmount + 0.01) < round((float) $order->total, 2)) {
+            return ['verified' => false, 'reason' => 'insufficient_amount', 'payment_data' => []];
+        }
+
+        $remoteCurrency = strtoupper(trim((string) ($paymentDetails['currency_id'] ?? '')));
+        $expectedCurrency = strtoupper(trim((string) ($order->currency ?: 'MXN')));
+
+        if ($remoteCurrency !== '' && $remoteCurrency !== $expectedCurrency) {
+            return ['verified' => false, 'reason' => 'currency_mismatch', 'payment_data' => []];
+        }
+
+        return [
+            'verified' => true,
+            'reason' => null,
+            'payment_data' => [
+                'payment_id' => (string) ($paymentDetails['id'] ?? ''),
+                'payment_type' => (string) ($paymentDetails['payment_type_id'] ?? 'mercadopago'),
+                'merchant_order_id' => isset($paymentDetails['merchant_order_id']) ? (string) $paymentDetails['merchant_order_id'] : null,
+            ],
+        ];
     }
 
     /**

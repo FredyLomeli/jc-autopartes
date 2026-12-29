@@ -13,6 +13,14 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    orderPermissions: {
+        type: Object,
+        default: () => ({
+            can_refund: false,
+            can_confirm_cash_payment: false,
+            can_manage_paquetexpress: false,
+        }),
+    },
     paquetexpressMeta: {
         type: Object,
         default: () => ({
@@ -420,7 +428,7 @@ const getOrderStatusBadgeClass = (status) => {
             <!-- Botones de Acción -->
             <div class="flex flex-wrap items-center gap-2">
                 <button
-                    v-if="order.can_confirm_cash_payment"
+                    v-if="order.can_confirm_cash_payment && orderPermissions.can_confirm_cash_payment"
                     type="button"
                     @click="confirmCashPayment"
                     :disabled="cashForm.processing"
@@ -433,7 +441,7 @@ const getOrderStatusBadgeClass = (status) => {
                 </button>
 
                 <button
-                    v-if="order.can_refund"
+                    v-if="order.can_refund && orderPermissions.can_refund"
                     type="button"
                     @click="openRefundModal"
                     class="bg-purple-700 hover:bg-purple-800 text-white font-extrabold px-4 py-2 rounded-base text-xs transition-colors shadow-sm flex items-center gap-1.5 cursor-pointer"
@@ -533,7 +541,7 @@ const getOrderStatusBadgeClass = (status) => {
 
                 <!-- Recordatorio de cobro en mostrador -->
                 <div
-                    v-if="order.can_confirm_cash_payment && statusForm.order_status === 'delivered'"
+                    v-if="order.can_confirm_cash_payment && orderPermissions.can_confirm_cash_payment && statusForm.order_status === 'delivered'"
                     class="bg-amber-50 border border-amber-200 p-3 rounded-base text-xs text-amber-900"
                 >
                     💵 <strong>Cobro pendiente en efectivo:</strong> Recuerda presionar <strong>«Confirmar Cobro en Efectivo»</strong> al recibir los {{ order.formatted_total }} del cliente en mostrador.
@@ -592,7 +600,7 @@ const getOrderStatusBadgeClass = (status) => {
         </div>
 
         <!-- Formulario Desplegable de Devolución y Reembolso -->
-        <div v-if="showRefundModal" class="bg-white rounded-card border-2 border-purple-300 p-5 shadow-sm mb-6 space-y-4">
+        <div v-if="showRefundModal && orderPermissions.can_refund" class="bg-white rounded-card border-2 border-purple-300 p-5 shadow-sm mb-6 space-y-4">
             <div class="flex items-center justify-between border-b border-border pb-2">
                 <div>
                     <h3 class="text-sm font-extrabold text-dark flex items-center gap-2">
@@ -777,7 +785,7 @@ const getOrderStatusBadgeClass = (status) => {
                         </div>
 
                         <button
-                            v-if="order.can_generate_paquetexpress_guide && paquetexpressMeta.has_rad_credentials"
+                            v-if="order.can_generate_paquetexpress_guide && orderPermissions.can_manage_paquetexpress && paquetexpressMeta.has_rad_credentials"
                             type="button"
                             @click="showGuideForm = !showGuideForm"
                             class="w-full sm:w-auto bg-dark hover:bg-gray-800 text-white font-bold px-4 py-2 rounded-base text-xs transition-colors cursor-pointer"
@@ -816,7 +824,7 @@ const getOrderStatusBadgeClass = (status) => {
                             </div>
                         </div>
 
-                        <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+                        <div v-if="orderPermissions.can_manage_paquetexpress" class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                             <a
                                 :href="route('admin.orders.paquetexpress.pdf', order.id)"
                                 target="_blank"
@@ -852,7 +860,7 @@ const getOrderStatusBadgeClass = (status) => {
                                 </div>
                             </div>
 
-                            <form v-else @submit.prevent="submitPickupOrder" class="bg-surface rounded-base border border-border p-3.5 space-y-3">
+                            <form v-else-if="orderPermissions.can_manage_paquetexpress" @submit.prevent="submitPickupOrder" class="bg-surface rounded-base border border-border p-3.5 space-y-3">
                                 <span class="block font-extrabold text-dark">Programar Orden de Recolección (RAD)</span>
                                 <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                                     <div>
@@ -911,7 +919,7 @@ const getOrderStatusBadgeClass = (status) => {
                         </button>
                     </div>
 
-                    <p v-else-if="order.can_generate_paquetexpress_guide && !showGuideForm" class="text-xs text-gray-600">
+                    <p v-else-if="order.can_generate_paquetexpress_guide && orderPermissions.can_manage_paquetexpress && !showGuideForm" class="text-xs text-gray-600">
                         El pedido está <strong>Listo para Embarcar</strong>. Presiona <strong>Generar Guía Paquetexpress</strong> para confirmar peso y medidas reales y emitir la Carta Porte en PDF hoja carta.
                     </p>
 
@@ -920,7 +928,7 @@ const getOrderStatusBadgeClass = (status) => {
                     </p>
 
                     <!-- Formulario de Emisión de Guía -->
-                    <form v-if="showGuideForm && order.can_generate_paquetexpress_guide" @submit.prevent="submitGuide" class="space-y-4 pt-2 border-t border-border text-xs">
+                    <form v-if="showGuideForm && order.can_generate_paquetexpress_guide && orderPermissions.can_manage_paquetexpress" @submit.prevent="submitGuide" class="space-y-4 pt-2 border-t border-border text-xs">
                         <div class="space-y-2.5">
                             <h3 class="font-extrabold uppercase tracking-wider text-gray-700">1. Datos de Destino (Carta Porte)</h3>
                             <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">

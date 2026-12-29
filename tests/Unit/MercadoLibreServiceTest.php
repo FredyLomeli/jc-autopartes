@@ -6,8 +6,10 @@ use App\Contracts\MarketplaceClient;
 use App\Exceptions\MercadoLibreRateLimitException;
 use App\Services\MercadoLibre\MercadoLibreClient;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -274,26 +276,23 @@ class MercadoLibreServiceTest extends TestCase
             ], 201),
         ]);
 
-        $tmpFile = tempnam(sys_get_temp_dir(), 'ml_pic_');
-        $this->assertNotFalse($tmpFile);
-        file_put_contents($tmpFile, 'fake-image-bytes');
+        Storage::fake('public');
+        $storedRelative = UploadedFile::fake()->image('pic.jpg', 100, 100)->storeAs('products', 'pic.jpg', 'public');
+        $this->assertNotFalse($storedRelative);
+        $localPath = Storage::disk('public')->path($storedRelative);
 
-        try {
-            $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
-            $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
+        $oauthMock = $this->createMock(MercadoLibreOAuthService::class);
+        $oauthMock->method('getValidAccessToken')->willReturn('fake_valid_access_token');
 
-            $client = new MercadoLibreClient($oauthMock);
-            $result = $client->uploadPicture($tmpFile);
+        $client = new MercadoLibreClient($oauthMock);
+        $result = $client->uploadPicture($localPath);
 
-            $this->assertSame('777888-MLM123', $result['id']);
-            $this->assertSame('https://http2.mlstatic.com/D_777888-O.jpg', $result['url']);
+        $this->assertSame('777888-MLM123', $result['id']);
+        $this->assertSame('https://http2.mlstatic.com/D_777888-O.jpg', $result['url']);
 
-            Http::assertSent(fn ($request) => $request->url() === 'https://api.mercadolibre.com/pictures/items/upload'
-                && $request->method() === 'POST'
-                && $request->isMultipart());
-        } finally {
-            @unlink($tmpFile);
-        }
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.mercadolibre.com/pictures/items/upload'
+            && $request->method() === 'POST'
+            && $request->isMultipart());
     }
 
     public function test_client_upload_picture_throws_when_file_missing(): void

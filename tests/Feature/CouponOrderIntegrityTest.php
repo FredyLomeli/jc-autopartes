@@ -80,7 +80,8 @@ class CouponOrderIntegrityTest extends TestCase
         $this->assertStringContainsString('AHORRA200', $mailHtml);
         $this->assertStringContainsString('-$200.00 MXN', $mailHtml);
 
-        $successResponse = $this->get(route('checkout.success', ['external_reference' => $order->order_number]));
+        $successResponse = $this->withSession(['checkout.last_order_number' => $order->order_number])
+            ->get(route('checkout.success', ['external_reference' => $order->order_number]));
         $successResponse->assertStatus(200);
         $successResponse->assertSee('AHORRA200');
         $successResponse->assertSee('-$200.00 MXN');

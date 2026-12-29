@@ -18,17 +18,28 @@ class MercadoLibreWebhookController extends Controller
     public function handle(Request $request): JsonResponse
     {
         $configuredAppId = trim((string) config('mercadolibre.app_id', ''));
-        $payloadAppId = trim((string) $request->input('application_id', ''));
+        if ($configuredAppId === '') {
+            Log::error('Webhook Mercado Libre rechazado: MELI_APP_ID no está configurado.', [
+                'ip' => $request->ip(),
+            ]);
 
-        if ($configuredAppId !== '' && $payloadAppId !== '' && ! hash_equals($configuredAppId, $payloadAppId)) {
-            Log::warning('Webhook Mercado Libre rechazado: application_id inválido.', [
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Webhook Mercado Libre no configurado.',
+            ], 503);
+        }
+
+        $payloadAppId = trim((string) ($request->input('application_id') ?? ''));
+
+        if ($payloadAppId === '' || ! hash_equals($configuredAppId, $payloadAppId)) {
+            Log::warning('Webhook Mercado Libre rechazado: application_id faltante o inválido.', [
                 'payload_app_id' => $payloadAppId,
                 'ip' => $request->ip(),
             ]);
 
             return response()->json([
                 'status' => 'error',
-                'message' => 'application_id no autorizado.',
+                'message' => 'application_id faltante o no autorizado.',
             ], 401);
         }
 
@@ -50,6 +61,19 @@ class MercadoLibreWebhookController extends Controller
         }
 
         if (in_array($topic, ['items', 'orders_v2', 'orders'], true)) {
+            if (ProcessMercadoLibreWebhookJob::extractValidResourceId($topic, $resource) === null) {
+                Log::warning('Webhook Mercado Libre rechazado: formato de recurso inválido.', [
+                    'topic' => $topic,
+                    'resource' => $resource,
+                    'ip' => $request->ip(),
+                ]);
+
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Formato de recurso inválido.',
+                ], 422);
+            }
+
             ProcessMercadoLibreWebhookJob::dispatch(
                 topic: $topic,
                 resource: $resource,

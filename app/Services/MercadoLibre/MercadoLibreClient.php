@@ -311,17 +311,18 @@ class MercadoLibreClient implements MarketplaceClient
      */
     public function uploadPicture(string $localFilePath): array
     {
-        if (! is_file($localFilePath) || ! is_readable($localFilePath)) {
-            throw new RuntimeException("No se encontró o no se puede leer la fotografía local: {$localFilePath}");
+        $safePath = MercadoLibreProductPushService::resolveSafeLocalImageFile($localFilePath);
+        if ($safePath === null) {
+            throw new RuntimeException('La ruta de fotografía local no está permitida o no es una imagen válida.');
         }
 
-        $contents = file_get_contents($localFilePath);
+        $contents = file_get_contents($safePath);
         if ($contents === false) {
-            throw new RuntimeException("No fue posible leer los bytes de la fotografía: {$localFilePath}");
+            throw new RuntimeException("No fue posible leer los bytes de la fotografía: {$safePath}");
         }
 
         $response = $this->authenticatedRequest(30)
-            ->attach('file', $contents, basename($localFilePath))
+            ->attach('file', $contents, basename($safePath))
             ->post("{$this->apiBaseUrl}/pictures/items/upload");
 
         if ($response->failed()) {

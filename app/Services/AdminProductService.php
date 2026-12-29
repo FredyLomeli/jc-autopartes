@@ -425,6 +425,38 @@ class AdminProductService
     }
 
     /**
+     * Valida que una URL o ruta relativa de fotografía sea segura (solo https:// o storage/products/ / imagenes/).
+     */
+    public static function isAllowedPhotoPath(string $path): bool
+    {
+        $clean = trim($path);
+        if ($clean === '') {
+            return false;
+        }
+
+        if (
+            str_contains($clean, "\0")
+            || str_contains($clean, '\\')
+            || str_contains($clean, '..')
+            || preg_match('/[\x00-\x1F\x7F]/', $clean) === 1
+        ) {
+            return false;
+        }
+
+        if (Str::startsWith(strtolower($clean), 'https://')) {
+            return filter_var($clean, FILTER_VALIDATE_URL) !== false;
+        }
+
+        if (Str::startsWith($clean, '//')) {
+            return false;
+        }
+
+        $normalized = ltrim($clean, '/');
+
+        return preg_match('#^(storage/products|imagenes)/[A-Za-z0-9._/() -]+$#', $normalized) === 1;
+    }
+
+    /**
      * Sincroniza las fotografías del artículo (tanto URLs/rutas como archivos subidos).
      *
      * @param  array<int, string|null>  $photoUrls
@@ -434,7 +466,8 @@ class AdminProductService
     {
         $cleanPaths = collect($photoUrls)
             ->map(fn ($url) => trim((string) $url))
-            ->filter(fn (string $url) => $url !== '')
+            ->filter(fn (string $url) => $url !== '' && self::isAllowedPhotoPath($url))
+            ->map(fn (string $url) => Str::startsWith(strtolower($url), 'https://') ? $url : ltrim($url, '/'))
             ->values()
             ->all();
 

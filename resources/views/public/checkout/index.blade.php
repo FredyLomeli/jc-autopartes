@@ -744,6 +744,10 @@
         <!-- Formulario Principal Limpio de Una Sola Columna -->
         <form action="{{ route('checkout.store') }}" method="POST" @submit="handleSubmit($event)">
             @csrf
+            <div class="hidden" aria-hidden="true">
+                <label for="checkout_website">No llenar este campo</label>
+                <input id="checkout_website" type="text" name="website" value="" tabindex="-1" autocomplete="off">
+            </div>
             <input type="hidden" name="delivery_method" :value="deliveryChoice === 'pickup' ? 'pickup' : 'shipping'">
             <input type="hidden" name="delivery_variant" :value="deliveryChoice">
 

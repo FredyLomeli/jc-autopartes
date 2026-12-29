@@ -115,7 +115,7 @@ class MercadoPagoPaymentGatewayTest extends TestCase
 
         $dataId = '99887766';
         $requestId = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
-        $ts = '1700000000';
+        $ts = (string) now()->timestamp;
 
         $manifest = "id:{$dataId};request-id:{$requestId};ts:{$ts};";
         $v1 = hash_hmac('sha256', $manifest, $secret);

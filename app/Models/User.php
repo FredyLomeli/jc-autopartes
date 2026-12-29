@@ -115,7 +115,31 @@ class User extends Authenticatable
 
     public function isAdmin(): bool
     {
-        return ($this->role ?: self::ROLE_ADMIN) === self::ROLE_ADMIN;
+        return $this->role === self::ROLE_ADMIN;
+    }
+
+    public function hasRole(string ...$roles): bool
+    {
+        if ($this->is_active === false || ! is_string($this->role)) {
+            return false;
+        }
+
+        return in_array($this->role, $roles, true);
+    }
+
+    public function canRefundOrders(): bool
+    {
+        return $this->hasRole(self::ROLE_ADMIN);
+    }
+
+    public function canConfirmCashPayments(): bool
+    {
+        return $this->hasRole(self::ROLE_ADMIN, self::ROLE_SALES);
+    }
+
+    public function canManagePaquetexpressGuides(): bool
+    {
+        return $this->hasRole(self::ROLE_ADMIN, self::ROLE_WAREHOUSE);
     }
 
     /**
@@ -123,8 +147,11 @@ class User extends Authenticatable
      */
     public function allowedModules(): array
     {
-        $role = $this->role ?: self::ROLE_ADMIN;
-        $modules = self::ROLE_MODULES[$role] ?? self::ROLE_MODULES[self::ROLE_ADMIN];
+        if (! is_string($this->role) || ! array_key_exists($this->role, self::ROLE_MODULES)) {
+            return [];
+        }
+
+        $modules = self::ROLE_MODULES[$this->role];
 
         if (($this->isAdmin() || (bool) $this->available_for_crm) && ! in_array('crm', $modules, true)) {
             $modules[] = 'crm';
@@ -144,12 +171,12 @@ class User extends Authenticatable
 
     public function roleLabel(): string
     {
-        return self::roleOptions()[$this->role ?? self::ROLE_ADMIN] ?? 'Administrador';
+        return is_string($this->role) ? (self::roleOptions()[$this->role] ?? 'Sin rol asignado') : 'Sin rol asignado';
     }
 
     public function areaLabel(): string
     {
-        return self::areaOptions()[$this->area ?? self::AREA_ADMIN] ?? 'Administración';
+        return is_string($this->area) ? (self::areaOptions()[$this->area] ?? 'Sin área asignada') : 'Sin área asignada';
     }
 
     /**

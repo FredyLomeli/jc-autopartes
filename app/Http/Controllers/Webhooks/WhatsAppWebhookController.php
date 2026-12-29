@@ -50,20 +50,30 @@ class WhatsAppWebhookController extends Controller
         $rawBody = (string) $request->getContent();
         $config = $this->settings->getWhatsAppConfig();
 
-        if ($config['has_app_secret']) {
-            $signature = (string) $request->header('X-Hub-Signature-256', '');
-            $expected = 'sha256='.hash_hmac('sha256', $rawBody, $config['app_secret']);
+        if (! $config['has_app_secret']) {
+            Log::warning('Webhook WhatsApp rechazado: WHATSAPP_APP_SECRET no configurado.', [
+                'mode' => $config['mode'],
+                'ip' => $request->ip(),
+            ]);
 
-            if ($signature === '' || ! hash_equals($expected, $signature)) {
-                Log::warning('Webhook WhatsApp rechazado: firma X-Hub-Signature-256 inválida', [
-                    'ip' => $request->ip(),
-                ]);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Webhook WhatsApp no configurado de forma segura.',
+            ], 503);
+        }
 
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Firma X-Hub-Signature-256 inválida.',
-                ], 401);
-            }
+        $signature = (string) $request->header('X-Hub-Signature-256', '');
+        $expected = 'sha256='.hash_hmac('sha256', $rawBody, $config['app_secret']);
+
+        if ($signature === '' || ! hash_equals($expected, $signature)) {
+            Log::warning('Webhook WhatsApp rechazado: firma X-Hub-Signature-256 inválida', [
+                'ip' => $request->ip(),
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Firma X-Hub-Signature-256 inválida.',
+            ], 401);
         }
 
         $payload = $request->json()->all();
