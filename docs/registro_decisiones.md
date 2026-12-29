@@ -6,6 +6,40 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-28 21:18` — Optimización Aplicada al Dashboard `/admin` (`12,957.5 ms → 100.9 ms`, ~128× más rápido)
+- **Problema medido en homelab (`10,202` productos reales):** `AdminDashboardService::buildAdminDashboard()` tardaba **`12,957.5 ms`** al hidratar todos los productos + `primaryPhoto` en memoria y ejecutar `PriceService::getUnitPrice()` (hidratando promociones desde caché) `10,202` veces en un ciclo PHP.
+- **Cambios en `app/Services/AdminDashboardService.php`:**
+  - Agregación SQL portable (MariaDB + SQLite) para `catalogStats` y `orderStats` en una sola consulta cada una.
+  - `recentProducts` con `select()` mínimo + `limit(5)` + `with('primaryPhoto')`.
+  - `collectOperationalOrderCounts()` consolidado en un único `GROUP BY order_status`.
+  - `buildWarehouseKpis()` con `COUNT(*)` directo y `fetchLowStockProducts()` con `select()` mínimo (evitando `raw_attributes`/`description`).
+- **Resultado medido con datos reales:** **`100.9 ms`** con totales exactos (`10,202` productos, `10,079` publicados, `123` borradores, `22,181` unidades, `$26,141,509.76 MXN`).
+- **Validación:** `AdminAccessAndDashboardTest` + `WhatsAppCrmAndRolesTest` (`9 passed, 196 assertions`) y `php artisan optimize`. Quedan pendientes (post-v1) las demás pantallas de `/admin`. *(Sin `git commit` aún).*
+
+---
+
+### `2026-12-28 21:10` — Pendiente #5 Recordado: Optimización de Rendimiento y Consultas en `/admin` (Post-Lanzamiento v1)
+- El usuario recordó el 5.º punto pendiente: optimizar consultas lentas en el panel `/admin` (en especial el **Dashboard**, que tarda ~2–3 s en cargar). Se documenta como punto **9** del **Bloque C** (post-lanzamiento v1) en [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md).
+- **Causa principal ya localizada:** en `app/Services/AdminDashboardService.php` (`buildAdminDashboard()`, línea 55), se ejecuta `Product::query()->with('primaryPhoto')->orderByDesc('id')->get()`, hidratando todos los `10,000+` productos y su relación `primaryPhoto` en memoria PHP únicamente para calcular totales y tomar los 5 más recientes. Cambiarlo a agregación SQL (`COUNT`/`SUM`) + `limit(5)` (y caché corta) bajará el tiempo de ~2–3 s a `<100 ms` (además se revisarán `/admin/articulos`, `/admin/reportes`, `/admin/clientes` y `/admin/pedidos`).
+
+---
+
+### `2026-12-28 20:01` — Definición de Clave SAT (`productIdSAT`) y Guía de Reunión con Cliente para Producción
+- Se agrega el punto **8** al **Bloque C** en [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md) para definir con el cliente/contador la clave SAT `c_ClaveProdServCP` / `productIdSAT` de Carta Porte (evitando `01010101` y `25170000` genérico de grupo; recomendando asignación automática por las 10 categorías de `config/catalog.php`).
+- Se crea [guia_reunion_cliente_produccion.md](guia_reunion_cliente_produccion.md) con: (1) recomendación de claves SAT de 8 dígitos por categoría, (2) cuestionario completo agrupado en 6 bloques para la reunión con el cliente y (3) pasos detallados para activar WhatsApp Cloud API en Meta (diferenciando insignia *Meta Verified* vs. Cloud API, usuario del sistema y token permanente).
+
+---
+
+### `2026-12-28 19:47` — Nuevos Requisitos Agregados al Bloque C (Salida a Producción)
+- Se incorporan 4 nuevos puntos de control en [estado_actual_y_pendientes.md](estado_actual_y_pendientes.md) antes del lanzamiento:
+  1. **Horario límite de corte Paquetexpress (RAD):** confirmar hora real de corte con ejecutivo (ej. `16:00–17:00 hrs`) y dejarla configurable en `/admin/ajustes` (recomendado: emitir guía 24/7 y restringir solo recolección *del mismo día* tras el corte).
+  2. **Limpieza UX/UI de elementos de prueba:** auditoría formulario por formulario y vista por vista para ocultar/retirar en producción probadores, selectores Simulado/QA, simulador CRM, badges de prueba, textos de `.env` y pedidos de QA.
+  3. **Auditoría integral de ciberseguridad:** revisión módulo por módulo de rutas, middlewares (`auth`, `module:*`, `throttle`, CSRF, HMAC, URLs firmadas), RBAC/IDOR, uploads, headers en `nginx.conf`, `APP_DEBUG=false`, secretos y `composer audit` / `npm audit`.
+  4. **Actualización a PHP 8.4 y parches:** migrar `Dockerfile` de `php:8.3-fpm` a `php:8.4-fpm` (stack actual `laravel/framework ^13.0` compatible) + revisión controlada de actualizaciones menores/seguridad con PHPUnit completo.
+  5. *(Pendiente: 5.º punto que el usuario agregará cuando lo recuerde).*
+
+---
+
 ### `2026-12-28 19:20` — Cierre de Bloque D (Slice D4 Tracking v3) + Fixes de Recolección Mismo Día y Pausa ML Stock 0: QA Aprobado y Publicación
 - **Evidencia real auditada en BD (`JC-2026-00018`, pieza `MA216-988` / `MLM6484572040`, `0` errores en `failed_jobs`):**
   - Pago Sandbox acreditado → `SyncProductStockToMercadoLibreJob` pausó automáticamente `MLM6484572040` (`0 u.`, `paused` a las `16:55:57` MX) → webhook eco `paused` procesado sin pisar stock (`16:56:01` MX) → guía `11168706435` / `TPT01WE0000011` (`17:01` MX) → recolección **mismo día** `OR113739920` (`2026-12-28`, `17:03–18:00` MX, confirmando ajuste `now + 2 min`) → Tracking v3 `SWB` (`17:01` MX) → reembolso total con reingreso de stock (`17:02:39` MX) → reactivación automática en Mercado Libre a `active` / `1 u.` (`17:02:44` MX) → cancelación de guía en historial (`17:02:49` MX).

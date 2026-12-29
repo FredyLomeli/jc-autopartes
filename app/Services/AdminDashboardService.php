@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
 use App\Services\MercadoLibre\MercadoLibreOAuthService;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 class AdminDashboardService
@@ -52,48 +53,73 @@ class AdminDashboardService
      */
     private function buildAdminDashboard(): array
     {
-        $products = Product::query()->with('primaryPhoto')->orderByDesc('id')->get();
+        $productAgg = DB::table('products')
+            ->selectRaw("
+                COUNT(*) as total_products,
+                COALESCE(SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END), 0) as published_products,
+                COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) as draft_products,
+                COALESCE(SUM(CASE WHEN stock > 0 THEN stock ELSE 0 END), 0) as total_stock_units,
+                COALESCE(SUM(CASE WHEN stock > 0 AND price > 0 THEN stock * price ELSE 0 END), 0) as inventory_value
+            ")
+            ->first();
 
-        $totalProducts = $products->count();
-        $publishedProducts = $products->where('status', 'published')->count();
-        $draftProducts = $products->where('status', 'draft')->count();
+        $totalProducts = (int) ($productAgg->total_products ?? 0);
+        $publishedProducts = (int) ($productAgg->published_products ?? 0);
+        $draftProducts = (int) ($productAgg->draft_products ?? 0);
+        $totalStockUnits = (int) ($productAgg->total_stock_units ?? 0);
+        $inventoryValue = (float) ($productAgg->inventory_value ?? 0.0);
 
-        $totalStockUnits = 0;
-        $inventoryValue = 0.0;
+        $recentProducts = Product::query()
+            ->select([
+                'id',
+                'sku',
+                'title',
+                'category',
+                'vehicle_brand',
+                'vehicle_model',
+                'year_start',
+                'year_end',
+                'status',
+                'stock',
+                'price',
+            ])
+            ->with('primaryPhoto')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get()
+            ->map(function (Product $product) {
+                $unitPrice = $this->priceService->getUnitPrice($product);
+                $stock = $this->stockService->getAvailableStock($product);
 
-        foreach ($products as $product) {
-            $stock = $this->stockService->getAvailableStock($product);
-            $price = $this->priceService->getUnitPrice($product);
-            $totalStockUnits += $stock;
-            $inventoryValue += ($stock * $price);
-        }
-
-        $recentProducts = $products->take(5)->map(function (Product $product) {
-            $unitPrice = $this->priceService->getUnitPrice($product);
-            $stock = $this->stockService->getAvailableStock($product);
-
-            return [
-                'id' => $product->id,
-                'sku' => $product->sku,
-                'title' => $product->title,
-                'category' => $product->category,
-                'vehicle' => "{$product->vehicle_brand} {$product->vehicle_model} ({$product->year_start}–{$product->year_end})",
-                'status' => $product->status,
-                'stock' => $stock,
-                'formatted_price' => $this->priceService->format($unitPrice),
-                'photo_url' => $product->primary_photo_url,
-            ];
-        })->values()->all();
+                return [
+                    'id' => $product->id,
+                    'sku' => $product->sku,
+                    'title' => $product->title,
+                    'category' => $product->category,
+                    'vehicle' => "{$product->vehicle_brand} {$product->vehicle_model} ({$product->year_start}–{$product->year_end})",
+                    'status' => $product->status,
+                    'stock' => $stock,
+                    'formatted_price' => $this->priceService->format($unitPrice),
+                    'photo_url' => $product->primary_photo_url,
+                ];
+            })->values()->all();
 
         $paidOrdersCount = 0;
         $paidRevenue = 0.0;
         $preparingOrdersCount = 0;
 
         try {
-            $paidQuery = Order::query()->where('payment_status', Order::PAYMENT_PAID);
-            $paidOrdersCount = (clone $paidQuery)->count();
-            $paidRevenue = (float) (clone $paidQuery)->sum('total');
-            $preparingOrdersCount = Order::query()->where('order_status', Order::STATUS_PREPARING)->count();
+            $orderAgg = DB::table('orders')
+                ->selectRaw('
+                    COALESCE(SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END), 0) as paid_orders,
+                    COALESCE(SUM(CASE WHEN payment_status = ? THEN total ELSE 0 END), 0) as paid_revenue,
+                    COALESCE(SUM(CASE WHEN order_status = ? THEN 1 ELSE 0 END), 0) as preparing_orders
+                ', [Order::PAYMENT_PAID, Order::PAYMENT_PAID, Order::STATUS_PREPARING])
+                ->first();
+
+            $paidOrdersCount = (int) ($orderAgg->paid_orders ?? 0);
+            $paidRevenue = (float) ($orderAgg->paid_revenue ?? 0.0);
+            $preparingOrdersCount = (int) ($orderAgg->preparing_orders ?? 0);
         } catch (Throwable) {
             // Entorno offline / testing
         }
@@ -281,25 +307,32 @@ class AdminDashboardService
      */
     private function collectOperationalOrderCounts(): array
     {
+        $counts = [
+            'pending' => 0,
+            'preparing' => 0,
+            'ready_for_pickup' => 0,
+            'ready_to_ship' => 0,
+            'shipped' => 0,
+            'cancelled' => 0,
+        ];
+
         try {
-            return [
-                'pending' => Order::query()->where('order_status', Order::STATUS_PENDING)->count(),
-                'preparing' => Order::query()->where('order_status', Order::STATUS_PREPARING)->count(),
-                'ready_for_pickup' => Order::query()->where('order_status', Order::STATUS_READY_FOR_PICKUP)->count(),
-                'ready_to_ship' => Order::query()->where('order_status', Order::STATUS_READY_TO_SHIP)->count(),
-                'shipped' => Order::query()->where('order_status', Order::STATUS_SHIPPED)->count(),
-                'cancelled' => Order::query()->where('order_status', Order::STATUS_CANCELLED)->count(),
-            ];
+            $grouped = Order::query()
+                ->selectRaw('order_status, COUNT(*) as aggregate')
+                ->groupBy('order_status')
+                ->pluck('aggregate', 'order_status');
+
+            $counts['pending'] = (int) ($grouped[Order::STATUS_PENDING] ?? 0);
+            $counts['preparing'] = (int) ($grouped[Order::STATUS_PREPARING] ?? 0);
+            $counts['ready_for_pickup'] = (int) ($grouped[Order::STATUS_READY_FOR_PICKUP] ?? 0);
+            $counts['ready_to_ship'] = (int) ($grouped[Order::STATUS_READY_TO_SHIP] ?? 0);
+            $counts['shipped'] = (int) ($grouped[Order::STATUS_SHIPPED] ?? 0);
+            $counts['cancelled'] = (int) ($grouped[Order::STATUS_CANCELLED] ?? 0);
         } catch (Throwable) {
-            return [
-                'pending' => 0,
-                'preparing' => 0,
-                'ready_for_pickup' => 0,
-                'ready_to_ship' => 0,
-                'shipped' => 0,
-                'cancelled' => 0,
-            ];
+            // Entorno offline / testing
         }
+
+        return $counts;
     }
 
     /**
@@ -375,7 +408,14 @@ class AdminDashboardService
      */
     private function buildWarehouseKpis(array $crm, array $orders, bool $crmEnabled): array
     {
-        $lowStockCount = count($this->fetchLowStockProducts(100));
+        try {
+            $lowStockCount = Product::query()
+                ->where('status', 'published')
+                ->where('stock', '<=', 3)
+                ->count();
+        } catch (Throwable) {
+            $lowStockCount = 0;
+        }
 
         if ($crmEnabled) {
             return [
@@ -568,6 +608,16 @@ class AdminDashboardService
     {
         try {
             return Product::query()
+                ->select([
+                    'id',
+                    'sku',
+                    'title',
+                    'vehicle_brand',
+                    'vehicle_model',
+                    'year_start',
+                    'year_end',
+                    'stock',
+                ])
                 ->where('status', 'published')
                 ->where('stock', '<=', 3)
                 ->orderBy('stock')
