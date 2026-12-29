@@ -6,6 +6,16 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-28 22:24` — Migración a PHP 8.5 (`8.5.14`) y Arquitectura Producción Docker con Respaldo de Logs
+- **Decisión de runtime:** subir de inmediato de PHP 8.4 a **PHP 8.5** porque el soporte activo de PHP 8.4 termina el `31 dic 2026`, mientras PHP 8.5 mantiene soporte activo hasta `31 dic 2027` y de seguridad hasta `31 dic 2029` (y lleva >1 año maduro). Se confirmó que **Neubox** también ofrece PHP 8.5, pero producción correrá en un **contenedor Docker en un equipo exclusivo** y el homelab quedará solo para desarrollo/QA.
+- **Acuerdo operativo de respaldos:** además de MariaDB y `storage/app/public`, los respaldos automáticos de producción deberán incluir **`storage/logs`** para poder traer incidencias al entorno de desarrollo, auditar y corregir (registrado como punto **10** del **Bloque C**).
+- **Cambios aplicados:** `Dockerfile` (fuera de `src/.git`) a `FROM php:8.5-fpm`, `composer.json` y `composer.lock` a `"php": "^8.5"` (`content-hash` + `platform.php`, sin cambiar ninguno de los 116 paquetes).
+- **Resultado de imagen y servicios:** `jc-autopartes-app` corriendo **`PHP 8.5.14 (cli)`** + `Zend OPcache v8.5.14`, extensiones `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `pcntl`, `pdo_mysql`, `zip` verificadas y `supervisord` activo (`php-fpm`, `nginx`, `queue:work`, `schedule:work`).
+- **Verificación:** `composer audit` = **`No security vulnerability advisories found`**, `npm run build` OK (`vite v7.3.8`, `8.08s`), PHPUnit completo **`63` archivos / `307 passed (2068 assertions)`** en `17.20s` (0 fallos/advertencias/omitidas), `optimize` + `queue:restart` OK, HTTP `200` en `http://127.0.0.1/`, cero deprecaciones PHP 8.5 o errores en `storage/logs/laravel-2026-12-29.log` (incluso procesó un webhook real de ML `local.INFO` sin errores) y propietario de `composer.lock` preservado (`1000:1000`).
+- **Estado:** Commit y push aplicados en `feat/meli-sync-real` (sin cambios en `.env`; `Dockerfile` vive fuera de `src/.git` y ya quedó actualizado en el host).
+
+---
+
 ### `2026-12-28 22:06` — Migración a PHP 8.4 (`8.4.29`) y Parches de Seguridad Composer (Sin Upgrades Mayores de App)
 - **Alcance acordado:** migrar `Dockerfile` (fuera de `src/.git`) de `php:8.3-fpm` a `php:8.4-fpm` y `src/composer.json` de `"php": "^8.3"` a `"php": "^8.4"`, aplicando solo actualizaciones permitidas por las restricciones semver actuales y posponiendo a post-v1 los cambios mayores (`Inertia 2 → 3`, `Tailwind 3 → 4`, `Vite 7 → 8`, `PHPUnit 11 → 12`) para evitar *breaking changes* antes del lanzamiento.
 - **Resultado de imagen y servicios:** reconstruido `jc-autopartes-app` con **`PHP 8.4.29 (cli)`** + `Zend OPcache v8.4.29`, extensiones `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `pcntl`, `pdo_mysql`, `zip` verificadas y `supervisord` activo (`php-fpm`, `nginx`, `queue:work`, `schedule:work`).
