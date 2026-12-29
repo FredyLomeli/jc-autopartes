@@ -6,6 +6,17 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-28 22:06` — Migración a PHP 8.4 (`8.4.29`) y Parches de Seguridad Composer (Sin Upgrades Mayores de App)
+- **Alcance acordado:** migrar `Dockerfile` (fuera de `src/.git`) de `php:8.3-fpm` a `php:8.4-fpm` y `src/composer.json` de `"php": "^8.3"` a `"php": "^8.4"`, aplicando solo actualizaciones permitidas por las restricciones semver actuales y posponiendo a post-v1 los cambios mayores (`Inertia 2 → 3`, `Tailwind 3 → 4`, `Vite 7 → 8`, `PHPUnit 11 → 12`) para evitar *breaking changes* antes del lanzamiento.
+- **Resultado de imagen y servicios:** reconstruido `jc-autopartes-app` con **`PHP 8.4.29 (cli)`** + `Zend OPcache v8.4.29`, extensiones `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `pcntl`, `pdo_mysql`, `zip` verificadas y `supervisord` activo (`php-fpm`, `nginx`, `queue:work`, `schedule:work`).
+- **Seguridad y dependencias (`composer update --with-all-dependencies`):**
+  - Resueltas las **6 alertas de `composer audit`** en 4 paquetes: `egulias/email-validator` (`4.0.5 → 4.0.7`, 2 High), `league/commonmark` (`2.11.1 → 2.12.0`, Medium), `nesbot/carbon` (`3.16.1 → 3.17.0`, Medium + Low) y `nette/utils` (`v4.1.6 → v4.1.7`, Low). Estado final: **`No security vulnerability advisories found`**.
+  - Al habilitar PHP `^8.4`, `laravel/framework ^13.0` actualizó sus paquetes transitivos `symfony/*` (`v7.4.x → v8.2.x`, permitidos por `^7.4 || ^8.0`) y retiró `symfony/polyfill-php83` y `symfony/polyfill-uuid`.
+- **Verificación:** `npm run build` OK (`vite v7.3.8`, `7.80s`), suite completa PHPUnit **`307 passed (2068 assertions)`** en `17.56s`, `php artisan optimize` + `queue:restart` OK, HTTP `200` en `http://127.0.0.1/`, cero deprecaciones PHP 8.4 o errores en `storage/logs/laravel-2026-12-29.log`, y permisos de `composer.lock` preservados (`1000:1000`).
+- **Estado:** Commit y push aplicados en `feat/meli-sync-real` (sin cambios en `.env`; `Dockerfile` vive fuera de `src/.git` y ya quedó actualizado en el host).
+
+---
+
 ### `2026-12-28 21:18` — Optimización Aplicada al Dashboard `/admin` (`12,957.5 ms → 100.9 ms`, ~128× más rápido)
 - **Problema medido en homelab (`10,202` productos reales):** `AdminDashboardService::buildAdminDashboard()` tardaba **`12,957.5 ms`** al hidratar todos los productos + `primaryPhoto` en memoria y ejecutar `PriceService::getUnitPrice()` (hidratando promociones desde caché) `10,202` veces en un ciclo PHP.
 - **Cambios en `app/Services/AdminDashboardService.php`:**
