@@ -6,6 +6,14 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-28 22:53` — Auditoría Integral de Ciberseguridad (Solo Lectura) Documentada
+- **Alcance:** revisión módulo por módulo de rutas, middlewares, controladores, `FormRequest`, servicios (MP/ML/Paquetexpress/CRM), vistas Blade/Vue, configuración, `nginx.conf` y `Dockerfile`, sin modificar código.
+- **Resultado:** creados los 23 hallazgos individualizados (`SEG-01`–`SEG-23`: **`2` Crítico**, **`7` Alto**, **`10` Medio**, **`4` Bajo**) y el plan en **Bloque Seguridad 1** (Crítico + Alto) y **Bloque Seguridad 2** (Medio + Bajo + hardening `nginx.conf`) en [auditoria_ciberseguridad.md](auditoria_ciberseguridad.md). Fortalezas confirmadas: `PHP 8.5.14`, `0` alertas `composer audit`/`npm audit`, sin SQLi/RCE, tokens cifrados en BD, `/register` cerrado y `/storage/` sin PHP.
+- **Nota técnica sobre `nginx.conf` y `Dockerfile`:** el hardening de `nginx.conf` **no requiere editar `Dockerfile`** (la línea `34` ya ejecuta `COPY nginx.conf /etc/nginx/sites-available/default`); bastará reconstruir con caché (`docker compose up -d --build`). Ambos archivos viven fuera de `src/.git`.
+- **Pendientes:** confirmar 3 reglas de negocio (permisos en `/admin/pedidos`, alcance en `/admin/crm` y política `.svg`) antes de iniciar **Bloque Seguridad 1**. *(Documentación publicada en `feat/meli-sync-real`; remediación pendiente de ejecución).*
+
+---
+
 ### `2026-12-28 22:24` — Migración a PHP 8.5 (`8.5.14`) y Arquitectura Producción Docker con Respaldo de Logs
 - **Decisión de runtime:** subir de inmediato de PHP 8.4 a **PHP 8.5** porque el soporte activo de PHP 8.4 termina el `31 dic 2026`, mientras PHP 8.5 mantiene soporte activo hasta `31 dic 2027` y de seguridad hasta `31 dic 2029` (y lleva >1 año maduro). Se confirmó que **Neubox** también ofrece PHP 8.5, pero producción correrá en un **contenedor Docker en un equipo exclusivo** y el homelab quedará solo para desarrollo/QA.
 - **Acuerdo operativo de respaldos:** además de MariaDB y `storage/app/public`, los respaldos automáticos de producción deberán incluir **`storage/logs`** para poder traer incidencias al entorno de desarrollo, auditar y corregir (registrado como punto **10** del **Bloque C**).
