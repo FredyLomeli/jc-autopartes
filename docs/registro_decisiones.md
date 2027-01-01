@@ -6,6 +6,26 @@ Bitácora cronológica de preguntas resueltas, decisiones de arquitectura, regla
 
 ---
 
+### `2026-12-31 19:33` — Cierre QA Aprobado de Bloque F: Pre-vuelo Slice 3 (Meta Cloud API) y Slice 4 (Push Web VAPID/PWA, Contador, Sonido y Sync en Vivo)
+- **Decisiones de negocio y UX acordadas:**
+  - Ejecutar primero **Entrega A (Pre-vuelo Slice 3)** y **Entrega B (Slice 4 Push Web)** para probar alertas en vivo antes de generar credenciales de Meta Cloud API.
+  - **Sonido CRM activado por defecto** (`jc_crm_sound_enabled` en `localStorage`, con botón **Sonido ON / Silencio** para que cada asesor lo desactive si lo desea durante su operación).
+  - Enviar Push también al **reasignar** una conversación (sin auto-notificar si el propio actor se la asigna a sí mismo).
+  - **`VAPID_SUBJECT` editable** al correo real del negocio (sin enviar correos ni romper suscripciones existentes al cambiarlo; solo mantener fijas `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`).
+  - **Errores Push controlados en español:** ocultar jerga técnica del navegador/FCM y mostrar mensajes amigables (*«El navegador está actualizando el servicio de notificaciones. Por favor intenta nuevamente en 1 minuto.»*, conservando el detalle solo en `console.error`).
+- **Alcance implementado:**
+  - **Entrega A (Pre-vuelo Meta Cloud API):** `WhatsAppCrmService::openOrCreateConversationForCustomer()` respeta el modo activo (`simulated` vs. `meta_cloud`), `getAvailableTemplates()` incluye `language` (`en_US` para `hello_world` y `es_MX` para el resto), `WhatsAppCrmController::sendMessage()` diferencia flashes (nota, simulado, Meta real y error Graph API), `MetaWhatsAppCloudChannel::testConnection()` + `POST /admin/ajustes/whatsapp/probar-conexion` (`SettingController`) y etiqueta `App Secret HMAC (.env): Pendiente (requerido — SEG-05)` en `Settings/Index.vue`.
+  - **Entrega B (Slice 4 Push Web VAPID/PWA):** `minishlink/web-push v11.0.1` en PHP 8.5 (0 alertas), `config/services.php` (`webpush`), `.env.example`, comando `push:generate-vapid-keys`, migración `2026_12_29_000001_create_push_subscriptions_table`, modelo `PushSubscription` + relación en `User`, contrato `WebPushChannel` + `VapidWebPushChannel` (`AppServiceProvider`), `WebPushNotificationService` (anti-SSRF, visibilidad `SEG-16`, limpieza automática `404`/`410`), `SendCrmPushNotificationJob`, `PushSubscriptionController`, rutas `/admin/crm/estado-notificaciones` y `/admin/crm/push/*`, `HandleInertiaRequests` (`crmNotifications` solo con `vapid_public_key`), PWA mínima (`manifest.webmanifest`, `sw.js` sin `fetch`, `pwa-icon-192.png`, `pwa-icon-512.png`, meta tags en `app.blade.php`), composable singleton `useCrmNotifications.js`, badge + controles en `AdminLayout.vue` y barra Push en `Admin/WhatsApp/Index.vue`.
+- **Hallazgos resueltos durante QA manual:**
+  - **Chrome Android (`enablePush`):** esperar `navigator.serviceWorker.ready`, recuperación de `InvalidStateError` y respaldo con `getKey()` desbloqueó la suscripción en el móvil (`Chrome en Android` + `Firefox en Windows`).
+  - **Wrap móvil en `WhatsApp/Index.vue`:** reemplazado `flex-shrink-0` por `min-w-0 max-w-full` en la barra de botones Push.
+  - **Sincronización en vivo entre dispositivos (incluso con `unread_count = 0`):** `getUnreadNotificationState()` devuelve ahora `latest_message_id`, `latest_activity_at` y `latest_inbound_at` sobre todas las conversaciones visibles (`SEG-16`), con polling cada **`5 s`** dentro de `/admin/crm` (`15 s` en el resto de `/admin`), auto-scroll al último mensaje y preservación del borrador en curso.
+  - **Zona horaria México:** formateo de fechas en `WhatsAppCrmService` convertido a `America/Mexico_City` (corrige desfase UTC `+6 h`).
+- **Verificación:** `npm run build` OK (`8.33s`), migración aplicada en MariaDB (`58.23ms`), entregas Push en vivo confirmadas en `Firefox en Windows` y `Chrome en Android` (incluida prueba real de simulación `11:57:21` MX y aislamiento con `Operador1`), PHPUnit completo **`355 passed (2584 assertions)`** en `20.71s`, `php artisan optimize` y `queue:restart`.
+- **Estado:** QA Aprobado (`2026-12-31`); commit y push en `feat/meli-sync-real`.
+
+---
+
 ### `2026-12-29 17:05` — Auditoría de Rendimiento (Solo Lectura) y Plan de Adopción de Redis desde Pruebas
 - **Alcance:** perfilado en vivo de solo lectura sobre la BD real (`10,202` productos, `34,656` fotos, `10,203` `marketplace_raw_items` = `90.64 MB`, `206` órdenes ML, `202` clientes, `18` órdenes web, `2` conversaciones CRM), inspección de índices, drivers (`cache`/`session`/`queue` = `database`), `Dockerfile` (`pm.max_children = 5`, sin `phpredis`), `composer.json` (sin `predis/predis`) y `nginx.conf` (`gzip_types` comentado).
 - **Documentación generada:** [auditoria_rendimiento.md](auditoria_rendimiento.md) con hallazgos **`REND-01`–`REND-08`** y plan en 3 bloques (sin cambios de código aún).

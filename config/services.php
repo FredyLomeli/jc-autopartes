@@ -45,6 +45,12 @@ return [
         'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v21.0'),
     ],
 
+    'webpush' => [
+        'subject' => env('VAPID_SUBJECT', 'mailto:contacto@jc-autopartes-tepa.com'),
+        'public_key' => env('VAPID_PUBLIC_KEY'),
+        'private_key' => env('VAPID_PRIVATE_KEY'),
+    ],
+
     'paquetexpress' => [
         'env' => env('PAQUETEXPRESS_ENV', 'qa'),
         'base_url_qa' => env('PAQUETEXPRESS_BASE_URL_QA', 'https://qaglp.paquetexpress.com.mx'),

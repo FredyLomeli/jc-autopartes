@@ -45,6 +45,11 @@ class AppServiceProvider extends ServiceProvider
             \App\Contracts\WhatsAppChannel::class,
             \App\Services\WhatsApp\WhatsAppChannelManager::class
         );
+
+        $this->app->bind(
+            \App\Contracts\WebPushChannel::class,
+            \App\Services\Notifications\VapidWebPushChannel::class
+        );
     }
 
     /**

@@ -1,0 +1,25 @@
+{
+    "name": "JC Autopartes — CRM WhatsApp",
+    "short_name": "JC CRM",
+    "description": "Bandeja CRM de WhatsApp y administración de JC Autopartes.",
+    "start_url": "/admin/crm",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "portrait-primary",
+    "theme_color": "#111111",
+    "background_color": "#111111",
+    "icons": [
+        {
+            "src": "/pwa-icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "/pwa-icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        }
+    ]
+}

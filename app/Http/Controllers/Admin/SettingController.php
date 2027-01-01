@@ -13,6 +13,7 @@ use App\Contracts\ShippingLabelProvider;
 use App\Services\PriceService;
 use App\Services\Shipping\PaquetexpressQuoteProvider;
 use App\Services\Shipping\PaquetexpressShipmentService;
+use App\Services\WhatsApp\MetaWhatsAppCloudChannel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -462,6 +463,26 @@ class SettingController extends Controller
 
             unset($settings[$key]);
         }
+    }
+
+    /**
+     * Valida conectividad y credenciales de Meta WhatsApp Cloud API (solo lectura, sin enviar mensajes).
+     */
+    public function testWhatsAppConnection(Request $request, MetaWhatsAppCloudChannel $metaChannel): JsonResponse
+    {
+        $validated = $request->validate([
+            'phone_number_id' => ['nullable', 'string', 'max:80', 'regex:/^[0-9]+$/'],
+        ], [
+            'phone_number_id.regex' => 'El Phone Number ID debe contener únicamente dígitos.',
+        ]);
+
+        $result = $metaChannel->testConnection($validated['phone_number_id'] ?? null);
+
+        if (empty($result['ok'])) {
+            return response()->json($result, 422);
+        }
+
+        return response()->json($result);
     }
 
     /**

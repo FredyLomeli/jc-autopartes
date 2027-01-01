@@ -113,6 +113,11 @@ class User extends Authenticatable
         return $this->hasMany(WhatsAppConversation::class, 'assigned_user_id');
     }
 
+    public function pushSubscriptions(): HasMany
+    {
+        return $this->hasMany(PushSubscription::class, 'user_id');
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === self::ROLE_ADMIN;

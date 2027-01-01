@@ -11,6 +11,7 @@ use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
 use App\Services\CompanySettingService;
 use App\Services\CustomerDirectoryService;
+use App\Services\Notifications\WebPushNotificationService;
 use App\Services\PriceService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,12 +20,17 @@ use Illuminate\Support\Str;
 
 class WhatsAppCrmService
 {
+    private readonly WebPushNotificationService $pushNotifications;
+
     public function __construct(
         private readonly WhatsAppChannel $channel,
         private readonly CustomerDirectoryService $customerDirectory,
         private readonly PriceService $priceService,
         private readonly CompanySettingService $settings,
-    ) {}
+        ?WebPushNotificationService $pushNotifications = null,
+    ) {
+        $this->pushNotifications = $pushNotifications ?? app(WebPushNotificationService::class);
+    }
 
     public function normalizePhone(?string $phone): ?string
     {
@@ -111,7 +117,7 @@ class WhatsAppCrmService
                     'status' => WhatsAppConversation::STATUS_OPEN,
                     'assigned_area' => $preferredArea ?: ($actor?->area ?: User::AREA_SALES),
                     'last_message_at' => now(),
-                    'is_simulated' => true,
+                    'is_simulated' => $this->settings->getWhatsAppConfig()['is_simulated'],
                 ]);
 
                 if ($actor && ! $actor->isAdmin() && $actor->is_active) {
@@ -233,6 +239,8 @@ class WhatsAppCrmService
 
         $this->maybeSendAfterHoursAutoReply($conversation, $timestamp);
 
+        $this->pushNotifications->dispatchInboundNotification($conversation, $cleanBody);
+
         return $conversation->fresh(['customer', 'assignedUser', 'messages.sender']);
     }
 
@@ -288,6 +296,7 @@ class WhatsAppCrmService
                 ? $this->channel->sendTemplateMessage($conversation->phone, (string) $templateCode, [
                     'body' => $cleanBody,
                     'customer_name' => $conversation->customer?->name,
+                    'language' => $this->resolveTemplateLanguage((string) $templateCode),
                 ])
                 : $this->channel->sendTextMessage($conversation->phone, $cleanBody);
 
@@ -449,16 +458,20 @@ class WhatsAppCrmService
         WhatsAppConversation $conversation,
         ?int $assignedUserId,
         ?string $assignedArea = null,
-        ?string $status = null
+        ?string $status = null,
+        ?User $actor = null
     ): WhatsAppConversation {
-        return DB::transaction(function () use ($conversation, $assignedUserId, $assignedArea, $status) {
+        $previousUserId = $conversation->assigned_user_id ? (int) $conversation->assigned_user_id : null;
+        $assignedUser = null;
+
+        $updated = DB::transaction(function () use ($conversation, $assignedUserId, $assignedArea, $status, $previousUserId, &$assignedUser) {
             $user = $assignedUserId
                 ? User::query()
                     ->where('is_active', true)
                     ->where(fn (Builder $q) => $q->where('available_for_crm', true)->orWhere('role', User::ROLE_ADMIN))
                     ->find($assignedUserId)
                 : null;
-            $previousUserId = $conversation->assigned_user_id;
+            $assignedUser = $user;
 
             $resolvedArea = $assignedArea && array_key_exists($assignedArea, User::areaOptions())
                 ? $assignedArea
@@ -474,12 +487,116 @@ class WhatsAppCrmService
                 'status' => $resolvedStatus,
             ]);
 
-            if ($user && $user->id !== $previousUserId) {
+            if ($user && (int) $user->id !== $previousUserId) {
                 $user->update(['last_assigned_crm_at' => now()]);
             }
 
             return $conversation->fresh(['customer', 'assignedUser']);
         });
+
+        if ($assignedUser && (int) $assignedUser->id !== $previousUserId) {
+            $this->pushNotifications->dispatchAssignmentNotification($updated, $assignedUser, $actor);
+        }
+
+        return $updated;
+    }
+
+    public function reassignRoundRobin(
+        WhatsAppConversation $conversation,
+        ?string $area = null,
+        ?string $status = null,
+        ?User $actor = null
+    ): ?User {
+        $previousUserId = $conversation->assigned_user_id ? (int) $conversation->assigned_user_id : null;
+
+        $assigned = DB::transaction(function () use ($conversation, $area, $status) {
+            $candidate = $this->autoAssignRoundRobin($conversation, $area);
+
+            if ($status && array_key_exists($status, WhatsAppConversation::statusOptions())) {
+                $conversation->update(['status' => $status]);
+            }
+
+            return $candidate;
+        });
+
+        if ($assigned && (int) $assigned->id !== $previousUserId) {
+            $this->pushNotifications->dispatchAssignmentNotification(
+                $conversation->fresh(['customer']),
+                $assigned,
+                $actor
+            );
+        }
+
+        return $assigned;
+    }
+
+    /**
+     * Devuelve un resumen ligero de no leídos y actividad reciente respetando SEG-16.
+     *
+     * @return array{
+     *     unread_total: int,
+     *     unread_conversations: int,
+     *     assigned_unread_total: int,
+     *     latest_conversation_id: ?int,
+     *     latest_customer_name: ?string,
+     *     latest_preview: ?string,
+     *     latest_inbound_at: ?string,
+     *     latest_activity_at: ?string,
+     *     latest_message_id: int
+     * }
+     */
+    public function getUnreadNotificationState(User $viewer): array
+    {
+        $visibleQuery = WhatsAppConversation::query();
+        if (! $viewer->isAdmin()) {
+            $visibleQuery->where(function (Builder $q) use ($viewer) {
+                $q->where('assigned_user_id', $viewer->id)
+                    ->orWhereNull('assigned_user_id');
+            });
+        }
+
+        $agg = (clone $visibleQuery)
+            ->selectRaw('COALESCE(SUM(unread_count), 0) as unread_total')
+            ->selectRaw('COALESCE(SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END), 0) as unread_conversations')
+            ->selectRaw('COALESCE(SUM(CASE WHEN assigned_user_id = ? THEN unread_count ELSE 0 END), 0) as assigned_unread_total', [$viewer->id])
+            ->selectRaw('MAX(last_inbound_at) as max_inbound_at')
+            ->selectRaw('MAX(last_message_at) as max_message_at')
+            ->first();
+
+        $unreadTotal = (int) ($agg->unread_total ?? 0);
+        $unreadConversations = (int) ($agg->unread_conversations ?? 0);
+        $assignedUnreadTotal = (int) ($agg->assigned_unread_total ?? 0);
+
+        $latestMessageId = (int) (WhatsAppMessage::query()
+            ->whereIn('conversation_id', (clone $visibleQuery)->select('id'))
+            ->max('id') ?? 0);
+
+        $latest = (clone $visibleQuery)
+            ->with('customer:id,name,phone')
+            ->when($unreadTotal > 0, fn (Builder $q) => $q->where('unread_count', '>', 0))
+            ->orderByDesc('last_inbound_at')
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id')
+            ->first(['id', 'customer_id', 'phone', 'last_message_preview', 'last_inbound_at', 'last_message_at']);
+
+        $maxInboundAt = ! empty($agg->max_inbound_at)
+            ? Carbon::parse($agg->max_inbound_at)->toIso8601String()
+            : null;
+        $maxActivityAt = ! empty($agg->max_message_at)
+            ? Carbon::parse($agg->max_message_at)->toIso8601String()
+            : null;
+
+        return [
+            'unread_total' => $unreadTotal,
+            'unread_conversations' => $unreadConversations,
+            'assigned_unread_total' => $assignedUnreadTotal,
+            'latest_conversation_id' => $latest?->id,
+            'latest_customer_name' => $latest ? ($latest->customer?->name ?: $latest->phone) : null,
+            'latest_preview' => $latest?->last_message_preview,
+            'latest_inbound_at' => $maxInboundAt,
+            'latest_activity_at' => $maxActivityAt,
+            'latest_message_id' => $latestMessageId,
+        ];
     }
 
     public function autoAssignRoundRobin(WhatsAppConversation $conversation, ?string $preferredArea = null): ?User
@@ -630,7 +747,7 @@ class WhatsAppCrmService
                     'status' => $o->order_status,
                     'status_label' => $o->orderStatusLabel(),
                     'formatted_total' => $this->priceService->format((float) $o->total),
-                    'date_formatted' => $o->created_at?->format('d/m/Y H:i'),
+                    'date_formatted' => $this->formatMexicoTime($o->created_at),
                     'url' => route('admin.orders.show', $o->id),
                 ]);
 
@@ -643,7 +760,7 @@ class WhatsAppCrmService
                     'status' => (string) $ml->status,
                     'status_label' => $ml->statusLabel(),
                     'formatted_total' => $this->priceService->format((float) $ml->total_amount),
-                    'date_formatted' => ($ml->date_closed ?? $ml->date_created)?->format('d/m/Y H:i'),
+                    'date_formatted' => $this->formatMexicoTime($ml->date_closed ?? $ml->date_created),
                     'url' => null,
                 ]);
 
@@ -692,24 +809,39 @@ class WhatsAppCrmService
             [
                 'name' => 'hello_world',
                 'label' => 'hello_world (plantilla prueba Meta)',
+                'language' => 'en_US',
                 'body' => 'Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta.',
             ],
             [
                 'name' => 'quote_ready',
                 'label' => 'Cotización lista (plantilla)',
+                'language' => 'es_MX',
                 'body' => 'Hola, en JC Autopartes ya tenemos lista la cotización de tu refacción. ¿Deseas que te compartamos fotos y tiempo de entrega?',
             ],
             [
                 'name' => 'order_update',
                 'label' => 'Seguimiento de pedido (plantilla)',
+                'language' => 'es_MX',
                 'body' => 'Hola, te contactamos de JC Autopartes para darte seguimiento sobre el estatus y envío de tu pedido.',
             ],
             [
                 'name' => 'follow_up',
                 'label' => 'Seguimiento general 24h+ (plantilla)',
+                'language' => 'es_MX',
                 'body' => 'Hola de nuevo, en JC Autopartes seguimos a tus órdenes por si aún necesitas apoyo con la pieza para tu vehículo.',
             ],
         ];
+    }
+
+    private function resolveTemplateLanguage(string $templateName): string
+    {
+        foreach ($this->getAvailableTemplates() as $template) {
+            if (($template['name'] ?? '') === $templateName) {
+                return (string) ($template['language'] ?? 'es_MX');
+            }
+        }
+
+        return 'es_MX';
     }
 
     /**
@@ -730,7 +862,7 @@ class WhatsAppCrmService
             'assigned_area' => $conv->assigned_area,
             'assigned_area_label' => $conv->assigned_area ? (User::areaOptions()[$conv->assigned_area] ?? $conv->assigned_area) : 'Sin área',
             'last_message_preview' => $conv->last_message_preview ?? 'Conversación iniciada',
-            'last_message_at_formatted' => $conv->last_message_at?->format('d/m H:i') ?? $conv->created_at?->format('d/m H:i'),
+            'last_message_at_formatted' => $this->formatMexicoTime($conv->last_message_at ?? $conv->created_at, 'd/m H:i'),
             'unread_count' => (int) $conv->unread_count,
             'within_24h_window' => $conv->isWithin24HourWindow(),
             'is_simulated' => (bool) $conv->is_simulated,
@@ -745,7 +877,7 @@ class WhatsAppCrmService
     {
         return [
             ...$this->serializeConversationSummary($conv),
-            'last_inbound_at_formatted' => $conv->last_inbound_at?->format('d/m/Y H:i'),
+            'last_inbound_at_formatted' => $this->formatMexicoTime($conv->last_inbound_at),
             'customer' => $conv->customer ? [
                 'id' => $conv->customer->id,
                 'name' => $conv->customer->name,
@@ -769,9 +901,22 @@ class WhatsAppCrmService
                 'is_auto_reply' => (bool) ($msg->payload['auto_reply'] ?? false),
                 'error_detail' => $msg->payload['error'] ?? null,
                 'sender_name' => $msg->sender?->name,
-                'sent_at_formatted' => ($msg->sent_at ?? $msg->created_at)?->format('d/m/Y H:i'),
+                'sent_at_formatted' => $this->formatMexicoTime($msg->sent_at ?? $msg->created_at),
             ])->values()->all(),
         ];
+    }
+
+    private function formatMexicoTime(mixed $value, string $format = 'd/m/Y H:i'): ?string
+    {
+        if (! $value) {
+            return null;
+        }
+
+        $carbon = $value instanceof \DateTimeInterface
+            ? Carbon::instance($value)
+            : Carbon::parse((string) $value);
+
+        return $carbon->copy()->timezone('America/Mexico_City')->format($format);
     }
 
     private function messageStatusLabel(?string $status): string

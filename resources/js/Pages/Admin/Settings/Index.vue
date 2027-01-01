@@ -317,6 +317,39 @@ const copyWhatsappWebhook = async () => {
     }
 };
 
+const waTestLoading = ref(false);
+const waTestResult = ref(null);
+const waTestError = ref('');
+
+const runWhatsAppConnectionTest = async () => {
+    waTestLoading.value = true;
+    waTestResult.value = null;
+    waTestError.value = '';
+
+    try {
+        const phoneId = String(form.settings.whatsapp_phone_number_id || '').trim();
+        const { data } = await window.axios.post(
+            route('admin.settings.whatsapp.test-connection'),
+            phoneId !== '' ? { phone_number_id: phoneId } : {}
+        );
+        if (data?.ok) {
+            waTestResult.value = data;
+        } else {
+            waTestError.value = data?.message || 'No se pudo validar la conexión con Meta Cloud API.';
+        }
+    } catch (error) {
+        const resData = error?.response?.data;
+        if (resData?.errors) {
+            const firstErr = Object.values(resData.errors)[0];
+            waTestError.value = Array.isArray(firstErr) ? firstErr[0] : String(firstErr);
+        } else {
+            waTestError.value = resData?.message || 'Error al probar la conexión con Meta Cloud API.';
+        }
+    } finally {
+        waTestLoading.value = false;
+    }
+};
+
 const pqxTestForm = ref({
     postal_code: '44100',
     colony_name: 'CENTRO',
@@ -1814,10 +1847,34 @@ const runPaquetexpressRadTest = async () => {
                             {{ whatsappWebhookCopied ? '¡Copiada!' : 'Copiar URL' }}
                         </button>
                     </div>
-                    <div class="flex flex-wrap gap-3 text-[11px] text-gray-600 pt-1 border-t border-border/70">
-                        <span>Access Token (<code>.env</code>): <strong :class="whatsappStatus.has_credentials ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_credentials ? 'Configurado' : 'Pendiente' }}</strong></span>
-                        <span>Verify Token (<code>.env</code>): <strong :class="whatsappStatus.has_verify_token ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_verify_token ? 'Configurado' : 'Pendiente' }}</strong></span>
-                        <span>App Secret HMAC (<code>.env</code>): <strong :class="whatsappStatus.has_app_secret ? 'text-emerald-700' : 'text-gray-500'">{{ whatsappStatus.has_app_secret ? 'Activo' : 'Opcional (sin firma)' }}</strong></span>
+                    <div class="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-border/70">
+                        <div class="flex flex-wrap gap-3 text-[11px] text-gray-600">
+                            <span>Access Token (<code>.env</code>): <strong :class="whatsappStatus.has_credentials ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_credentials ? 'Configurado' : 'Pendiente' }}</strong></span>
+                            <span>Verify Token (<code>.env</code>): <strong :class="whatsappStatus.has_verify_token ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_verify_token ? 'Configurado' : 'Pendiente' }}</strong></span>
+                            <span>App Secret HMAC (<code>.env</code>): <strong :class="whatsappStatus.has_app_secret ? 'text-emerald-700' : 'text-amber-700'">{{ whatsappStatus.has_app_secret ? 'Activo' : 'Pendiente (requerido — SEG-05)' }}</strong></span>
+                        </div>
+                        <button
+                            type="button"
+                            @click="runWhatsAppConnectionTest"
+                            :disabled="waTestLoading || (!whatsappStatus.has_credentials && !String(form.settings.whatsapp_phone_number_id || '').trim())"
+                            class="px-3 py-1.5 rounded-base border border-border bg-white hover:bg-gray-100 text-dark font-bold text-[11px] transition disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                            {{ waTestLoading ? 'Validando Meta...' : 'Probar Conexión Meta' }}
+                        </button>
+                    </div>
+                    <div v-if="waTestResult" class="rounded bg-emerald-50 border border-emerald-200 px-3 py-2 text-emerald-800 font-semibold space-y-0.5">
+                        <p>
+                            {{ waTestResult.message }}
+                            <span v-if="waTestResult.latency" class="font-normal text-emerald-700">({{ waTestResult.latency }})</span>
+                        </p>
+                        <p class="text-[11px] font-normal text-emerald-900">
+                            <span v-if="waTestResult.verified_name">Nombre verificado: <strong>{{ waTestResult.verified_name }}</strong> · </span>
+                            <span v-if="waTestResult.display_phone_number">Número: <strong class="font-mono">{{ waTestResult.display_phone_number }}</strong> · </span>
+                            <span v-if="waTestResult.quality_rating">Calidad: <strong>{{ waTestResult.quality_rating }}</strong></span>
+                        </p>
+                    </div>
+                    <div v-if="waTestError" class="rounded bg-rose-50 border border-rose-200 px-3 py-2 text-rose-800 font-semibold">
+                        {{ waTestError }}
                     </div>
                 </div>
 

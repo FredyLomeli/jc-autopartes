@@ -9,6 +9,7 @@ use App\Models\WhatsAppConversation;
 use App\Models\WhatsAppMessage;
 use App\Services\CompanySettingService;
 use App\Services\WhatsApp\WhatsAppCrmService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -41,6 +42,13 @@ class WhatsAppCrmController extends Controller
             $request->user(),
             $filters
         ));
+    }
+
+    public function notificationState(Request $request): JsonResponse
+    {
+        return response()->json(
+            $this->crmService->getUnreadNotificationState($request->user())
+        );
     }
 
     public function openForCustomer(Request $request, Customer $customer): RedirectResponse
@@ -125,7 +133,7 @@ class WhatsAppCrmController extends Controller
         ]);
 
         try {
-            $this->crmService->sendOutboundMessage(
+            $message = $this->crmService->sendOutboundMessage(
                 $conversation,
                 $request->user(),
                 $validated['body'],
@@ -133,11 +141,28 @@ class WhatsAppCrmController extends Controller
                 $validated['template_name'] ?? null
             );
 
-            return redirect()
-                ->route('admin.crm.index', ['conversation' => $conversation->id])
-                ->with('success', $validated['message_type'] === WhatsAppMessage::TYPE_NOTE
-                    ? 'Nota interna guardada.'
-                    : 'Mensaje enviado en modo simulado.');
+            $redirect = redirect()->route('admin.crm.index', ['conversation' => $conversation->id]);
+
+            if ($validated['message_type'] === WhatsAppMessage::TYPE_NOTE) {
+                return $redirect->with('success', 'Nota interna guardada.');
+            }
+
+            if ($message->status === WhatsAppMessage::STATUS_FAILED) {
+                $detail = trim((string) ($message->payload['error'] ?? ''));
+
+                return $redirect->with(
+                    'error',
+                    $detail !== ''
+                        ? "No se pudo enviar por WhatsApp (Meta): {$detail}"
+                        : 'No se pudo enviar el mensaje por WhatsApp (Meta Cloud API).'
+                );
+            }
+
+            if ((bool) ($message->payload['simulated'] ?? false)) {
+                return $redirect->with('success', 'Mensaje enviado en modo simulado.');
+            }
+
+            return $redirect->with('success', 'Mensaje enviado por WhatsApp (Meta Cloud API).');
         } catch (\InvalidArgumentException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -160,11 +185,12 @@ class WhatsAppCrmController extends Controller
 
         if (! empty($validated['auto_assign'])) {
             $area = $validated['assigned_area'] ?? $conversation->assigned_area;
-            $assigned = $this->crmService->autoAssignRoundRobin($conversation, $area);
-
-            if (! empty($validated['status'])) {
-                $conversation->update(['status' => $validated['status']]);
-            }
+            $assigned = $this->crmService->reassignRoundRobin(
+                $conversation,
+                $area,
+                $validated['status'] ?? null,
+                $request->user()
+            );
 
             return redirect()
                 ->route('admin.crm.index', ['conversation' => $conversation->id])
@@ -180,7 +206,8 @@ class WhatsAppCrmController extends Controller
             $conversation,
             $validated['assigned_user_id'] ?? null,
             $validated['assigned_area'] ?? null,
-            $validated['status'] ?? null
+            $validated['status'] ?? null,
+            $request->user()
         );
 
         return redirect()

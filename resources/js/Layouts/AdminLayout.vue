@@ -1,7 +1,8 @@
 <script setup>
 import { Link, usePage } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import ConfirmModal from '@/Components/Admin/ConfirmModal.vue';
+import { useCrmNotifications } from '@/composables/useCrmNotifications';
 
 defineProps({
     title: {
@@ -18,7 +19,53 @@ const page = usePage();
 const user = computed(() => page.props.auth?.user);
 const allowedModules = computed(() => user.value?.allowed_modules ?? []);
 const canAccess = (moduleName) => !moduleName || allowedModules.value.includes(moduleName);
+const hasCrmAccess = computed(() => canAccess('crm'));
 const sidebarOpen = ref(false);
+
+const crm = useCrmNotifications();
+let pollingStarted = false;
+
+watch(
+    () => page.props.crmNotifications,
+    (shared) => {
+        if (shared) {
+            crm.hydrateFromSharedProps(shared);
+        }
+    },
+    { immediate: true }
+);
+
+watch(
+    hasCrmAccess,
+    (allowed) => {
+        if (allowed && !pollingStarted) {
+            crm.startPolling();
+            pollingStarted = true;
+        } else if (!allowed && pollingStarted) {
+            crm.stopPolling();
+            pollingStarted = false;
+        }
+    },
+    { immediate: true }
+);
+
+onUnmounted(() => {
+    if (pollingStarted) {
+        crm.stopPolling();
+        pollingStarted = false;
+    }
+});
+
+const handleHeaderPushClick = async () => {
+    if (!crm.webpushEnabled.value) {
+        return;
+    }
+    if (crm.isPushSubscribed.value) {
+        await crm.disablePush();
+    } else {
+        await crm.enablePush();
+    }
+};
 
 const mainNavItems = computed(() => [
     {
@@ -187,11 +234,20 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                         class="flex items-center justify-between px-3.5 py-2.5 rounded-base text-sm transition-colors"
                     >
                         <span>{{ item.name }}</span>
-                        <span
-                            v-if="item.badge"
-                            class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/15 text-gray-200"
-                        >
-                            {{ item.badge }}
+                        <span class="flex items-center gap-1.5 flex-shrink-0">
+                            <span
+                                v-if="item.module === 'crm' && crm.unreadTotal.value > 0"
+                                class="min-w-[20px] h-5 px-1.5 inline-flex items-center justify-center rounded-full bg-emerald-500 text-white text-[10px] font-extrabold leading-none shadow-sm"
+                                :title="`${crm.unreadTotal.value} mensajes sin leer`"
+                            >
+                                {{ crm.unreadTotal.value > 99 ? '99+' : crm.unreadTotal.value }}
+                            </span>
+                            <span
+                                v-if="item.badge"
+                                class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/15 text-gray-200"
+                            >
+                                {{ item.badge }}
+                            </span>
                         </span>
                     </Link>
 
@@ -306,6 +362,49 @@ const settingsOpen = ref(true); // Abierto por defecto o interactivo
                 </div>
 
                 <div class="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+                    <template v-if="hasCrmAccess">
+                        <button
+                            type="button"
+                            @click="crm.toggleSound()"
+                            :title="crm.soundEnabled.value ? 'Sonido CRM activado (clic para silenciar)' : 'Sonido CRM silenciado (clic para activar)'"
+                            :class="crm.soundEnabled.value
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-100'"
+                            class="inline-flex items-center gap-1 px-2 py-1.5 rounded-base border text-[11px] font-bold transition-colors cursor-pointer"
+                            :aria-pressed="crm.soundEnabled.value"
+                        >
+                            <svg v-if="crm.soundEnabled.value" class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+                            </svg>
+                            <svg v-else class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+                            </svg>
+                            <span class="hidden md:inline">{{ crm.soundEnabled.value ? 'Sonido ON' : 'Silencio' }}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            @click="handleHeaderPushClick"
+                            :disabled="crm.pushBusy.value || !crm.webpushEnabled.value"
+                            :title="!crm.webpushEnabled.value
+                                ? 'Llaves VAPID pendientes en .env'
+                                : (crm.isPushSubscribed.value ? 'Alertas Push activas en este dispositivo (clic para desactivar)' : 'Activar alertas Push en este dispositivo')"
+                            :class="crm.isPushSubscribed.value
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-100'"
+                            class="relative inline-flex items-center gap-1 px-2 py-1.5 rounded-base border text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                            </svg>
+                            <span
+                                v-if="crm.isPushSubscribed.value"
+                                class="w-1.5 h-1.5 rounded-full bg-emerald-500"
+                            ></span>
+                            <span class="hidden md:inline">{{ crm.isPushSubscribed.value ? 'Push ON' : 'Push' }}</span>
+                        </button>
+                    </template>
+
                     <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                         <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
                         En Línea

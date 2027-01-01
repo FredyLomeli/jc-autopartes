@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductDimensionsAuditController;
 use App\Http\Controllers\Admin\PromotionController;
+use App\Http\Controllers\Admin\PushSubscriptionController;
 use App\Http\Controllers\Admin\SettingController;
 use App\Http\Controllers\Admin\TeamMemberController;
 use App\Http\Controllers\Admin\WhatsAppCrmController;
@@ -135,6 +136,7 @@ Route::prefix('admin')
             Route::post('/ajustes/recalcular-precios-web', [SettingController::class, 'recalculateWebPrices'])->name('settings.recalculate-web-prices');
             Route::post('/ajustes/paquetexpress/probar-cotizacion', [SettingController::class, 'testPaquetexpressQuote'])->name('settings.paquetexpress.test-quote');
             Route::post('/ajustes/paquetexpress/probar-rad-login', [SettingController::class, 'testPaquetexpressRadLogin'])->name('settings.paquetexpress.test-rad-login');
+            Route::post('/ajustes/whatsapp/probar-conexion', [SettingController::class, 'testWhatsAppConnection'])->name('settings.whatsapp.test-connection');
             Route::post('/ajustes/logo', [SettingController::class, 'uploadLogo'])->name('settings.logo.upload');
             Route::delete('/ajustes/logo', [SettingController::class, 'destroyLogo'])->name('settings.logo.destroy');
             Route::post('/ajustes/garantia-pdf', [SettingController::class, 'uploadWarrantyPdf'])->name('settings.warranty-pdf.upload');
@@ -187,6 +189,18 @@ Route::prefix('admin')
         // Bandeja CRM WhatsApp (/admin/crm)
         Route::prefix('crm')->name('crm.')->middleware('module:crm')->group(function () {
             Route::get('/', [WhatsAppCrmController::class, 'index'])->name('index');
+            Route::get('/estado-notificaciones', [WhatsAppCrmController::class, 'notificationState'])
+                ->middleware('throttle:60,1,crm-poll')
+                ->name('notification-state');
+            Route::post('/push/suscribir', [PushSubscriptionController::class, 'store'])
+                ->middleware('throttle:30,1,crm-push')
+                ->name('push.subscribe');
+            Route::delete('/push/suscribir', [PushSubscriptionController::class, 'destroy'])
+                ->middleware('throttle:30,1,crm-push')
+                ->name('push.unsubscribe');
+            Route::post('/push/probar', [PushSubscriptionController::class, 'test'])
+                ->middleware('throttle:10,1,crm-push-test')
+                ->name('push.test');
             Route::post('/clientes/{customer}/abrir', [WhatsAppCrmController::class, 'openForCustomer'])->name('open-customer');
             Route::post('/simular-entrante', [WhatsAppCrmController::class, 'simulateInbound'])
                 ->middleware('role:admin')

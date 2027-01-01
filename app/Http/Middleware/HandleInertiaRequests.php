@@ -2,7 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\PushSubscription;
 use App\Services\CompanySettingService;
+use App\Services\Notifications\WebPushNotificationService;
+use App\Services\WhatsApp\WhatsAppCrmService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -54,7 +57,50 @@ class HandleInertiaRequests extends Middleware
                 'error' => fn () => $request->session()->get('error'),
             ],
             'business' => $this->resolveBusinessSharedProps(),
+            'crmNotifications' => fn () => $this->resolveCrmNotificationProps($user),
         ];
+    }
+
+    /**
+     * @return array{
+     *     unread_total: int,
+     *     unread_conversations: int,
+     *     latest_inbound_at: ?string,
+     *     latest_activity_at: ?string,
+     *     latest_message_id: int,
+     *     latest_conversation_id: ?int,
+     *     webpush_enabled: bool,
+     *     vapid_public_key: string,
+     *     subscribed_devices_count: int
+     * }|null
+     */
+    private function resolveCrmNotificationProps(?\App\Models\User $user): ?array
+    {
+        if (! $user || ! $user->canAccessModule('crm')) {
+            return null;
+        }
+
+        try {
+            $state = app(WhatsAppCrmService::class)->getUnreadNotificationState($user);
+            $pushService = app(WebPushNotificationService::class);
+            $subscribedCount = PushSubscription::query()
+                ->where('user_id', $user->id)
+                ->count();
+
+            return [
+                'unread_total' => (int) $state['unread_total'],
+                'unread_conversations' => (int) $state['unread_conversations'],
+                'latest_inbound_at' => $state['latest_inbound_at'],
+                'latest_activity_at' => $state['latest_activity_at'],
+                'latest_message_id' => (int) $state['latest_message_id'],
+                'latest_conversation_id' => $state['latest_conversation_id'],
+                'webpush_enabled' => $pushService->isConfigured(),
+                'vapid_public_key' => $pushService->getPublicKey(),
+                'subscribed_devices_count' => $subscribedCount,
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

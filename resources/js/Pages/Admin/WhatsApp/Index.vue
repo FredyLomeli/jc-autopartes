@@ -2,7 +2,8 @@
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import InputError from '@/Components/InputError.vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useCrmNotifications } from '@/composables/useCrmNotifications';
 
 const props = defineProps({
     conversations: {
@@ -89,15 +90,67 @@ const assignmentForm = useForm({
     status: props.activeConversation?.status ?? 'open',
 });
 
+const crm = useCrmNotifications();
+const messagesContainerRef = ref(null);
+let detachInboundListener = null;
+
+const scrollMessagesToBottom = () => {
+    nextTick(() => {
+        if (messagesContainerRef.value) {
+            messagesContainerRef.value.scrollTop = messagesContainerRef.value.scrollHeight;
+        }
+    });
+};
+
+onMounted(() => {
+    crm.setUnreadCount(props.stats?.unread_total ?? 0);
+    crm.setFastPolling(true);
+    scrollMessagesToBottom();
+    detachInboundListener = crm.onNewInbound(() => {
+        router.reload({
+            only: ['conversations', 'stats', 'activeConversation'],
+            preserveState: true,
+            preserveScroll: true,
+        });
+    });
+});
+
+onUnmounted(() => {
+    crm.setFastPolling(false);
+    if (detachInboundListener) {
+        detachInboundListener();
+        detachInboundListener = null;
+    }
+});
+
+watch(
+    [() => props.activeConversation?.id ?? null, () => props.activeConversation?.messages?.length ?? 0],
+    () => {
+        scrollMessagesToBottom();
+    }
+);
+
+watch(
+    () => props.stats?.unread_total,
+    (count) => {
+        if (typeof count === 'number') {
+            crm.setUnreadCount(count);
+        }
+    }
+);
+
 watch(
     () => props.activeConversation,
-    (conv) => {
+    (conv, prevConv) => {
         assignmentForm.assigned_user_id = conv?.assigned_user_id ?? null;
         assignmentForm.assigned_area = conv?.assigned_area ?? 'ventas';
         assignmentForm.status = conv?.status ?? 'open';
-        messageForm.reset();
-        messageForm.clearErrors();
-        messageForm.message_type = requiresTemplateInRealMode.value ? 'template' : 'text';
+
+        if ((conv?.id ?? null) !== (prevConv?.id ?? null)) {
+            messageForm.reset();
+            messageForm.clearErrors();
+            messageForm.message_type = requiresTemplateInRealMode.value ? 'template' : 'text';
+        }
     }
 );
 
@@ -210,6 +263,81 @@ const statusBadgeClass = (status) => {
                 </button>
             </div>
         </template>
+
+        <!-- Barra compacta de Alertas Push Web y Sonido CRM -->
+        <div class="mb-4 rounded-card border border-border bg-white px-4 py-3 shadow-sm flex flex-col gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-2 text-xs text-gray-700 min-w-0">
+                    <span
+                        :class="crm.isPushSubscribed.value ? 'bg-emerald-500' : (crm.webpushEnabled.value ? 'bg-amber-400' : 'bg-gray-400')"
+                        class="w-2 h-2 rounded-full flex-shrink-0"
+                    ></span>
+                    <span class="font-bold text-dark">Alertas en este dispositivo:</span>
+                    <span v-if="!crm.webpushEnabled.value" class="text-amber-700 font-semibold">
+                        Llaves VAPID pendientes en <code>.env</code> (el contador y sonido en vivo ya funcionan).
+                    </span>
+                    <span v-else-if="crm.isPushSubscribed.value" class="text-emerald-700 font-semibold">
+                        Push Web activo ({{ crm.subscribedDevicesCount.value }} disp. vinculado{{ crm.subscribedDevicesCount.value === 1 ? '' : 's' }}).
+                    </span>
+                    <span v-else-if="crm.permissionState.value === 'denied'" class="text-rose-700 font-semibold">
+                        Permiso bloqueado en el navegador (habilítalo desde el candado de la URL).
+                    </span>
+                    <span v-else class="text-gray-600">
+                        Push Web desactivado en este navegador.
+                    </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                    <button
+                        type="button"
+                        @click="crm.toggleSound()"
+                        :class="crm.soundEnabled.value ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-border bg-surface text-gray-600'"
+                        class="px-3 py-1.5 rounded-base border text-xs font-bold transition-colors cursor-pointer"
+                    >
+                        {{ crm.soundEnabled.value ? 'Sonido: Activado' : 'Sonido: Silenciado' }}
+                    </button>
+
+                    <button
+                        v-if="crm.webpushEnabled.value && !crm.isPushSubscribed.value"
+                        type="button"
+                        :disabled="crm.pushBusy.value"
+                        @click="crm.enablePush()"
+                        class="px-3 py-1.5 rounded-base bg-dark hover:bg-black text-white text-xs font-extrabold transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                        {{ crm.pushBusy.value ? 'Activando...' : 'Activar Push en este dispositivo' }}
+                    </button>
+
+                    <template v-if="crm.webpushEnabled.value && crm.isPushSubscribed.value">
+                        <button
+                            type="button"
+                            :disabled="crm.pushBusy.value"
+                            @click="crm.sendTestPush()"
+                            class="px-3 py-1.5 rounded-base border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ crm.pushBusy.value ? 'Enviando...' : 'Probar alerta Push' }}
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="crm.pushBusy.value"
+                            @click="crm.disablePush()"
+                            class="px-3 py-1.5 rounded-base border border-border bg-white hover:bg-surface text-gray-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            Desactivar Push
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <p v-if="crm.isIosNeedsInstall.value" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-base px-3 py-1.5">
+                En iPhone/iPad (Safari), toca <strong>Compartir &rarr; Agregar a Pantalla de Inicio</strong> y abre <strong>JC CRM</strong> desde ahí para activar notificaciones Push.
+            </p>
+            <p v-if="crm.pushFeedback.value" class="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-base px-3 py-1.5 font-semibold">
+                {{ crm.pushFeedback.value }}
+            </p>
+            <p v-if="crm.pushError.value" class="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-base px-3 py-1.5 font-semibold">
+                {{ crm.pushError.value }}
+            </p>
+        </div>
 
         <!-- Barra de métricas rápidas -->
         <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
@@ -371,7 +499,7 @@ const statusBadgeClass = (status) => {
                     </div>
 
                     <!-- Mensajes -->
-                    <div class="flex-1 p-4 space-y-3 max-h-[420px] overflow-y-auto bg-surface/30">
+                    <div ref="messagesContainerRef" class="flex-1 p-4 space-y-3 max-h-[420px] overflow-y-auto bg-surface/30">
                         <div v-if="activeConversation.messages.length === 0" class="text-center py-8 text-xs text-gray-500">
                             Aún no hay mensajes en esta conversación. Envía el primer mensaje o simula una respuesta del cliente.
                         </div>

@@ -204,12 +204,122 @@ class WhatsAppMetaWebhookTest extends TestCase
             ->assertRedirect(route('admin.crm.index', ['conversation' => $conversation->id]));
 
         Http::assertSentCount(1);
+        Http::assertSent(function ($request): bool {
+            return $request['type'] === 'template'
+                && ($request['template']['name'] ?? null) === 'hello_world'
+                && ($request['template']['language']['code'] ?? null) === 'en_US';
+        });
         $this->assertDatabaseHas('whatsapp_messages', [
             'conversation_id' => $conversation->id,
             'external_message_id' => 'wamid.META_SENT_001',
             'status' => WhatsAppMessage::STATUS_SENT,
             'template_name' => 'hello_world',
         ]);
+    }
+
+    public function test_meta_cloud_send_failure_flashes_error_and_open_for_customer_respects_live_mode(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 12, 18, 12, 0, 0, 'America/Mexico_City'));
+
+        config()->set('services.whatsapp.driver', 'meta_cloud');
+        config()->set('services.whatsapp.phone_number_id', '999888777');
+        config()->set('services.whatsapp.access_token', 'meta_live_token');
+        config()->set('services.whatsapp.graph_version', 'v21.0');
+
+        Http::fake([
+            'https://graph.facebook.com/v21.0/999888777/messages' => Http::sequence()
+                ->push(['error' => ['message' => '(#132001) Template name does not exist in the translation']], 400)
+                ->push(['messaging_product' => 'whatsapp', 'messages' => [['id' => 'wamid.LIVE_OK_002']]], 200),
+        ]);
+
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'area' => User::AREA_ADMIN,
+        ]);
+
+        $customer = Customer::query()->create([
+            'name' => 'Cliente En Vivo',
+            'phone' => '3355551122',
+            'normalized_phone' => '523355551122',
+            'source' => Customer::SOURCE_WHATSAPP,
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.crm.open-customer', $customer))
+            ->assertRedirect();
+
+        $conversation = WhatsAppConversation::query()->where('customer_id', $customer->id)->firstOrFail();
+        $this->assertFalse($conversation->is_simulated);
+
+        $conversation->update(['last_inbound_at' => now()]);
+
+        // Falla Graph API -> flash de error con detalle de Meta (no éxito simulado)
+        $this->actingAs($admin)
+            ->post(route('admin.crm.send-message', $conversation), [
+                'body' => 'Mensaje que fallará en Meta',
+                'message_type' => WhatsAppMessage::TYPE_TEXT,
+            ])
+            ->assertRedirect(route('admin.crm.index', ['conversation' => $conversation->id]))
+            ->assertSessionHas('error', fn (string $msg) => str_contains($msg, '#132001'));
+
+        // Éxito Graph API -> flash específico de Meta Cloud API
+        $this->actingAs($admin)
+            ->post(route('admin.crm.send-message', $conversation), [
+                'body' => 'Mensaje real exitoso',
+                'message_type' => WhatsAppMessage::TYPE_TEXT,
+            ])
+            ->assertRedirect(route('admin.crm.index', ['conversation' => $conversation->id]))
+            ->assertSessionHas('success', 'Mensaje enviado por WhatsApp (Meta Cloud API).');
+    }
+
+    public function test_whatsapp_connection_diagnostic_endpoint_validates_role_and_graph_response(): void
+    {
+        config()->set('services.whatsapp.phone_number_id', '999888777');
+        config()->set('services.whatsapp.access_token', 'meta_live_token');
+        config()->set('services.whatsapp.graph_version', 'v21.0');
+
+        Http::fake([
+            'https://graph.facebook.com/v21.0/999888777*' => Http::sequence()
+                ->push([
+                    'id' => '999888777',
+                    'display_phone_number' => '+52 378 145 5737',
+                    'verified_name' => 'JC Autopartes',
+                    'quality_rating' => 'GREEN',
+                ], 200)
+                ->push(['error' => ['message' => 'Invalid OAuth access token.']], 401),
+        ]);
+
+        $sales = User::factory()->create([
+            'role' => User::ROLE_SALES,
+            'area' => User::AREA_SALES,
+            'available_for_crm' => true,
+        ]);
+        $this->actingAs($sales)
+            ->postJson(route('admin.settings.whatsapp.test-connection'))
+            ->assertForbidden();
+
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'area' => User::AREA_ADMIN,
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.settings.whatsapp.test-connection'))
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'phone_number_id' => '999888777',
+                'verified_name' => 'JC Autopartes',
+                'quality_rating' => 'GREEN',
+            ]);
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.settings.whatsapp.test-connection'))
+            ->assertStatus(422)
+            ->assertJson([
+                'ok' => false,
+                'message' => 'Invalid OAuth access token.',
+            ]);
     }
 
     public function test_after_hours_inbound_sends_single_auto_reply_with_12h_cooldown_and_settings_persist(): void
